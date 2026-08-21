@@ -45,13 +45,32 @@ export interface ToolSpan {
   id: string;
   name: string;
   callId: string | null;
+  input: string;
   inputSummary: string;
+  output: string | null;
   outputSummary: string | null;
   outputBytes: number | null;
   startMs: number | null;
   endMs: number | null;
   durationMs: number | null;
   status: "ok" | "error" | "missing";
+  source: SourceRange;
+}
+
+export type TranscriptEntryKind = "operator" | "model" | "thinking" | "tool" | "final";
+
+export interface TranscriptEntry {
+  id: string;
+  kind: TranscriptEntryKind;
+  label: string;
+  preview: string;
+  content: string | null;
+  model: string | null;
+  startMs: number | null;
+  endMs: number | null;
+  durationMs: number | null;
+  tokens: TokenUsage | null;
+  tool: ToolSpan | null;
   source: SourceRange;
 }
 
@@ -87,6 +106,9 @@ export interface SessionMetrics {
   tokens: TokenUsage;
   inferenceCount: number;
   toolCount: number;
+  peakContextTokens: number | null;
+  contextWindowTokens: number | null;
+  cacheHitRate: number | null;
 }
 
 export interface TraceSession {
@@ -100,6 +122,7 @@ export interface TraceSession {
   metrics: SessionMetrics;
   warnings: ParseWarning[];
   turns: Turn[];
+  transcript: TranscriptEntry[];
   rawRecords: RawRecord[];
 }
 

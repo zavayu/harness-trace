@@ -84,3 +84,27 @@ test("counts each token_count record once", () => {
   assert.deepEqual(session.metrics.tokens, { input: 22, cachedInput: 8, output: 9 });
   assert.equal(session.metrics.inferenceCount, 2);
 });
+
+test("creates a readable transcript with semantic message and tool entries", () => {
+  const session = normalizeSession(file, read([
+    record(0, "event_msg", { type: "task_started", turn_id: "turn-a", model_context_window: 200_000 }),
+    record(1, "turn_context", { turn_id: "turn-a", model: "gpt-5.6-codex" }),
+    record(2, "response_item", { type: "message", role: "user", content: [{ type: "input_text", text: "Inspect the current project." }] }),
+    record(3, "response_item", { type: "function_call", name: "shell", call_id: "call-a", arguments: "git status --short" }),
+    record(4, "response_item", { type: "function_call_output", call_id: "call-a", output: " M src/ui/App.tsx" }),
+    record(5, "response_item", { type: "message", role: "assistant", content: [{ type: "output_text", text: "I found one modified file." }] }),
+    record(6, "event_msg", { type: "token_count", info: { last_token_usage: { input_tokens: 100, cached_input_tokens: 25, output_tokens: 5, reasoning_output_tokens: 0 } } }),
+    record(7, "event_msg", { type: "agent_message", message: "The project has one modified file." }),
+    record(8, "event_msg", { type: "task_complete", turn_id: "turn-a" }),
+  ]));
+
+  assert.deepEqual(session.transcript.map((entry) => entry.kind), ["operator", "tool", "model", "final"]);
+  const tool = session.transcript[1]!.tool!;
+  assert.equal(tool.input, "git status --short");
+  assert.equal(tool.output, " M src/ui/App.tsx");
+  assert.equal(session.transcript[0]!.model, "gpt-5.6-codex");
+  assert.equal(session.turns[0]!.inferences[0]!.model, "gpt-5.6-codex");
+  assert.equal(session.metrics.peakContextTokens, 100);
+  assert.equal(session.metrics.contextWindowTokens, 200_000);
+  assert.equal(session.metrics.cacheHitRate, .25);
+});

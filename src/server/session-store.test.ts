@@ -17,9 +17,10 @@ function trace(sessionFile: CodexSessionFile): TraceSession {
     state: "complete",
     startMs: 0,
     endMs: 1,
-    metrics: { durationMs: 1, tokens: { input: 0, cachedInput: 0, output: 0 }, inferenceCount: 0, toolCount: 0 },
+    metrics: { durationMs: 1, tokens: { input: 0, cachedInput: 0, output: 0 }, inferenceCount: 0, toolCount: 0, peakContextTokens: null, contextWindowTokens: null, cacheHitRate: null },
     warnings: [],
     turns: [],
+    transcript: [],
     rawRecords: [],
   };
 }

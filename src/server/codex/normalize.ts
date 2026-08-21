@@ -9,6 +9,7 @@ import type {
   SessionState,
   SessionSummary,
   SourceRange,
+  TranscriptEntry,
   TokenUsage,
   ToolSpan,
   TraceSession,
@@ -95,6 +96,10 @@ function cap(value: string): string {
   return value.length <= 4_000 ? value : `${value.slice(0, 3_997)}...`;
 }
 
+function titleCap(value: string): string {
+  return value.length <= 120 ? value : `${value.slice(0, 117)}...`;
+}
+
 function text(value: unknown): string {
   if (typeof value === "string") return value;
   try {
@@ -115,6 +120,11 @@ function responseText(record: RawRecord): string | null {
   return parts.length > 0 ? parts.join(" ") : null;
 }
 
+function eventText(record: RawRecord): string | null {
+  const payload = object(record.payload);
+  return stringAt(payload, "message") ?? stringAt(payload, "text") ?? null;
+}
+
 function callId(record: RawRecord): string | null {
   return stringAt(record.payload, "call_id") ?? stringAt(record.payload, "id");
 }
@@ -127,12 +137,14 @@ function hasNonZeroExitCode(value: unknown, depth = 0): boolean {
   return Object.values(data).some((item) => hasNonZeroExitCode(item, depth + 1));
 }
 
-function toolOutput(record: RawRecord | undefined): { summary: string | null; outputBytes: number | null; error: boolean } {
-  if (!record) return { summary: null, outputBytes: null, error: false };
+function toolOutput(record: RawRecord | undefined): { value: string | null; summary: string | null; outputBytes: number | null; error: boolean } {
+  if (!record) return { value: null, summary: null, outputBytes: null, error: false };
   const payload = object(record.payload);
   const output = payload?.output ?? payload?.result ?? payload;
-  const summary = cap(text(output));
+  const value = text(output);
+  const summary = cap(value);
   return {
+    value,
     summary,
     outputBytes: Buffer.byteLength(text(output), "utf8"),
     error: hasNonZeroExitCode(payload) || /Process exited with code [1-9]\d*/.test(summary),
@@ -147,12 +159,15 @@ function createTool(call: RawRecord, output: RawRecord | undefined, inference: P
   const result = toolOutput(output);
   const rows = output && output.startRow < call.startRow ? [output, call] : output ? [call, output] : [call];
   const input = payload?.arguments ?? payload?.input ?? payload?.query ?? payload;
+  const inputText = text(input);
 
   return {
     id: id ? `${inference.id}:tool:${id}` : `${inference.id}:tool-row:${call.startRow}`,
     name: stringAt(payload, "name") ?? payloadType(call) ?? "tool call",
     callId: id,
-    inputSummary: cap(text(input)),
+    input: inputText,
+    inputSummary: cap(inputText),
+    output: result.value,
     outputSummary: result.summary,
     outputBytes: result.outputBytes,
     startMs: callStart,
@@ -161,6 +176,55 @@ function createTool(call: RawRecord, output: RawRecord | undefined, inference: P
     status: output ? (result.error ? "error" : "ok") : "missing",
     source: source(rows),
   };
+}
+
+function transcript(turns: Turn[], records: RawRecord[]): TranscriptEntry[] {
+  const tools = new Map(turns.flatMap((turn) => turn.inferences.flatMap((inference) => inference.tools)).map((tool) => [tool.source.startRow, tool]));
+  const inferences = turns.flatMap((turn) => turn.inferences);
+  const responseOperatorText = new Set(records
+    .filter((record) => responseIs(record, "message") && stringAt(record.payload, "role") === "user")
+    .map(responseText)
+    .filter((value): value is string => Boolean(value)));
+
+  return records.flatMap((record): TranscriptEntry[] => {
+    const startMs = toMs(record.timestamp);
+    const inference = inferences.find((item) => record.startRow >= item.source.startRow && record.endRow <= item.source.endRow);
+    const base = {
+      id: `${record.id}:transcript`,
+      model: inference?.model ?? stringAt(record.payload, "model"),
+      startMs,
+      endMs: startMs,
+      durationMs: 0,
+      tokens: null,
+      source: source([record]),
+    };
+    const tool = tools.get(record.startRow);
+    if (tool) {
+      return [{ ...base, id: tool.id, kind: "tool", label: tool.name, preview: tool.inputSummary, content: null, tool, source: tool.source }];
+    }
+    if (responseIs(record, "message")) {
+      const value = responseText(record);
+      if (!value) return [];
+      const role = stringAt(record.payload, "role");
+      if (role === "user") return [{ ...base, kind: "operator", label: "Operator input", preview: cap(value), content: value, tool: null }];
+      return [{ ...base, kind: "model", label: "Model response", preview: cap(value), content: value, tool: null }];
+    }
+    if (responseIs(record, "reasoning")) {
+      const value = responseText(record);
+      return [{ ...base, kind: "thinking", label: "Thinking", preview: value ? cap(value) : "Reasoning content is unavailable.", content: value, tool: null }];
+    }
+    if (eventIs(record, "agent_message")) {
+      const value = eventText(record);
+      if (!value) return [];
+      return [{ ...base, kind: "final", label: "Final response", preview: cap(value), content: value, tool: null }];
+    }
+    if (eventIs(record, "user_message")) {
+      const value = eventText(record);
+      if (!value || responseOperatorText.has(value)) return [];
+      return [{ ...base, kind: "operator", label: "Operator input", preview: cap(value), content: value, tool: null }];
+    }
+    return [];
+  });
 }
 
 function inferenceKind(records: RawRecord[], tools: ToolSpan[]): Inference["kind"] {
@@ -180,6 +244,13 @@ function inferenceSummary(records: RawRecord[]): string {
   return cap(message?.replace(/\s+/g, " ").trim() ?? `${records.length} trace records`);
 }
 
+function turnModel(turn: WorkingTurn): string | null {
+  return turn.records
+    .filter((record) => record.type === "turn_context")
+    .map((record) => stringAt(record.payload, "model"))
+    .find((value): value is string => Boolean(value)) ?? null;
+}
+
 function createInferences(turn: WorkingTurn, turnId: string): Inference[] {
   const outputs = new Map<string, RawRecord>();
   turn.records.forEach((record) => {
@@ -190,6 +261,7 @@ function createInferences(turn: WorkingTurn, turnId: string): Inference[] {
   });
 
   const inferences: Inference[] = [];
+  const model = turnModel(turn);
   let startIndex = 0;
   let ordinal = 0;
   turn.records.forEach((record, index) => {
@@ -205,7 +277,6 @@ function createInferences(turn: WorkingTurn, turnId: string): Inference[] {
     const tokenRecord = records.at(-1)!;
     const startMs = toMs(records[0]?.timestamp ?? null);
     const endMs = toMs(tokenRecord.timestamp);
-    const model = stringAt(object(tokenRecord.payload)?.info, "model") ?? stringAt(tokenRecord.payload, "model");
     inferences.push({
       id,
       ordinal,
@@ -281,7 +352,7 @@ function sessionTitle(records: RawRecord[]): string {
     .filter((record) => eventIs(record, "user_message"))
     .map((record) => stringAt(record.payload, "message"))
     .find((item): item is string => Boolean(item?.trim()));
-  return value ? cap(value.replace(/\s+/g, " ").trim()) : "Untitled Codex session";
+  return value ? titleCap(value.replace(/\s+/g, " ").trim()) : "Untitled Codex session";
 }
 
 function sessionCwd(records: RawRecord[]): string | null {
@@ -292,14 +363,24 @@ function sessionCwd(records: RawRecord[]): string | null {
     .find((value): value is string => Boolean(value)) ?? null;
 }
 
-function metrics(turns: Turn[]): SessionMetrics {
+function metrics(turns: Turn[], records: RawRecord[]): SessionMetrics {
   const inferences = turns.flatMap((turn) => turn.inferences);
   const tokens = inferences.reduce((total, inference) => sumTokens(total, inference.tokens), EMPTY_TOKENS);
+  const peakContextTokens = inferences.length > 0 ? Math.max(...inferences.map((inference) => inference.tokens.input + inference.tokens.cachedInput)) : null;
+  const contextWindowTokens = records
+    .filter((record) => eventIs(record, "task_started"))
+    .map((record) => numberAt(record.payload, "model_context_window"))
+    .filter((value): value is number => value !== null)
+    .reduce<number | null>((maximum, value) => maximum === null ? value : Math.max(maximum, value), null);
+  const totalInput = tokens.input + tokens.cachedInput;
   return {
     durationMs: duration(turns[0]?.startMs ?? null, turns.at(-1)?.endMs ?? null),
     tokens,
     inferenceCount: inferences.length,
     toolCount: inferences.reduce((total, inference) => total + inference.tools.length, 0),
+    peakContextTokens,
+    contextWindowTokens,
+    cacheHitRate: totalInput > 0 ? tokens.cachedInput / totalInput : null,
   };
 }
 
@@ -316,9 +397,10 @@ export function normalizeSession(file: CodexSessionFile, read: ReadResult): Trac
     state: lastTurn?.state ?? "running",
     startMs,
     endMs,
-    metrics: metrics(turns),
+    metrics: metrics(turns, read.records),
     warnings: read.warnings,
     turns,
+    transcript: transcript(turns, read.records),
     rawRecords: read.records,
   };
 }
