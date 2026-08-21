@@ -8,8 +8,11 @@
   },
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 4173",
-    "typecheck": "tsc --noEmit",
-    "build": "npm run typecheck && vite build"
+    "test": "tsx --test src/server/codex/reader.test.ts src/server/codex/normalize.test.ts src/server/session-store.test.ts",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "build": "npm run typecheck && vite build && tsc -p tsconfig.server.json",
+    "start": "node dist-server/server/index.js",
+    "verify": "npm run test && npm run build"
   },
   "dependencies": {
     "react": "^19.2.8",
