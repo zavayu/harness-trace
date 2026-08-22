@@ -4,9 +4,11 @@ import type { TraceSession } from "../../shared/trace.js";
 import type { Detector } from "./contracts.js";
 import { repeatedFailureDetector } from "./detectors/repeated-failure.js";
 import { slowOperationDetector } from "./detectors/slow-operation.js";
+import { largeOutputDetector } from "./detectors/large-output.js";
+import { contextPressureDetector } from "./detectors/context-pressure.js";
 import { scoreFindings, sortFindings } from "./score.js";
 
-export const INITIAL_DETECTORS: readonly Detector[] = [repeatedFailureDetector, slowOperationDetector];
+export const INITIAL_DETECTORS: readonly Detector[] = [repeatedFailureDetector, slowOperationDetector, largeOutputDetector, contextPressureDetector];
 
 export function detectorManifest(detectors: readonly Detector[] = INITIAL_DETECTORS): string {
   return detectors.map(({ id, version }) => `${id}@${version}`).join(",");

@@ -9,6 +9,8 @@ import { runDiagnostics } from "./registry.js";
 import { scoreFindings, sortFindings } from "./score.js";
 import { repeatedFailureDetector } from "./detectors/repeated-failure.js";
 import { slowOperationDetector } from "./detectors/slow-operation.js";
+import { largeOutputDetector } from "./detectors/large-output.js";
+import { contextPressureDetector } from "./detectors/context-pressure.js";
 
 const source = { sourcePath: "/trace/session.jsonl", startRow: 1, endRow: 1 };
 
@@ -54,6 +56,19 @@ function slowSession(durationMs: number | null, status: "ok" | "error" | "missin
   tool.startMs = durationMs === null ? null : 0;
   tool.endMs = status === "missing" ? null : durationMs;
   tool.durationMs = status === "missing" ? null : durationMs;
+  return trace;
+}
+
+function contextSession(windowTokens: number | null, inputs: number[]): TraceSession {
+  const trace = session();
+  trace.metrics.contextWindowTokens = windowTokens;
+  trace.turns = [{
+    id: "turn-1", codexTurnId: "turn-1", prompt: "Inspect", state: "complete", startMs: 0, endMs: inputs.length, durationMs: inputs.length,
+    tokens: { input: 0, cachedInput: 0, output: 0 }, source,
+    inferences: inputs.map((input, index) => ({
+      id: `inference-${index + 1}`, ordinal: index + 1, model: "gpt-5", kind: "message" as const, summary: "", tokens: { input, cachedInput: 0, output: 0 }, startMs: index, endMs: index + 1, durationMs: 1, tools: [], source: { ...source, startRow: index + 1, endRow: index + 1 },
+    })),
+  }];
   return trace;
 }
 
@@ -140,4 +155,26 @@ test("slow operation detector reports limited coverage for spans without timesta
   const result = slowOperationDetector.run(slowSession(null));
   assert.equal(result.coverage.status, "limited");
   assert.match(result.coverage.explanation ?? "", /1 span lacked a measurable boundary/);
+});
+
+test("large output detector uses recorded bytes at its exact thresholds", () => {
+  const below = failureSession([{}]);
+  below.turns[0]!.inferences[0]!.tools[0]!.outputBytes = 10 * 1024 - 1;
+  assert.equal(largeOutputDetector.run(below).findings.length, 0);
+  const warning = failureSession([{}]);
+  warning.turns[0]!.inferences[0]!.tools[0]!.outputBytes = 10 * 1024;
+  assert.equal(largeOutputDetector.run(warning).findings[0]!.severity, "warning");
+  const critical = failureSession([{}]);
+  critical.turns[0]!.inferences[0]!.tools[0]!.outputBytes = 50 * 1024;
+  assert.equal(largeOutputDetector.run(critical).findings[0]!.severity, "critical");
+  assert.equal(largeOutputDetector.run(failureSession([{}])).coverage.status, "unavailable");
+});
+
+test("context pressure uses recorded window utilization and exact inference evidence", () => {
+  assert.equal(contextPressureDetector.run(contextSession(100, [74])).findings.length, 0);
+  const warning = contextPressureDetector.run(contextSession(100, [75, 76]));
+  assert.equal(warning.findings[0]!.severity, "warning");
+  assert.deepEqual(warning.findings[0]!.evidence.map((item) => [item.inferenceId, item.inferenceOrdinal]), [["inference-2", 2], ["inference-1", 1]]);
+  assert.equal(contextPressureDetector.run(contextSession(100, [90])).findings[0]!.severity, "critical");
+  assert.equal(contextPressureDetector.run(contextSession(null, [90])).coverage.status, "unavailable");
 });
