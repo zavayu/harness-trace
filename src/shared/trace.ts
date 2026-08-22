@@ -1,3 +1,5 @@
+import type { AttentionSummary, DiagnosticReport } from "./diagnostics.js";
+
 export type SessionState = "complete" | "aborted" | "running";
 export type SupportStatus = "supported" | "unknown";
 
@@ -129,6 +131,61 @@ export interface TraceSession {
   rawRecords: RawRecord[];
 }
 
+export interface ContextPoint {
+  inferenceId: string;
+  turnId: string;
+  ordinal: number;
+  tokens: number;
+  source: SourceRange;
+}
+
+export interface ToolUsageSummary {
+  name: string;
+  count: number;
+}
+
+export interface SessionDetail extends Omit<TraceSession, "turns" | "transcript" | "rawRecords"> {
+  sessionVersion: string;
+  turnCount: number;
+  contextSeries: ContextPoint[];
+  toolUsage: ToolUsageSummary[];
+  diagnostics: DiagnosticReport;
+}
+
+export interface TranscriptQuery {
+  query: string;
+  kinds: TranscriptEntryKind[];
+  failedToolsOnly: boolean;
+  page: number;
+  pageSize: 10 | 25 | 50 | 100;
+  focusTurnId: string | null;
+}
+
+export interface TranscriptTurn {
+  id: string;
+  ordinal: number;
+  prompt: string;
+  durationMs: number | null;
+  tokens: TokenUsage;
+  toolCount: number;
+  errorCount: number;
+  model: string | null;
+  operator: TranscriptEntry | null;
+  final: TranscriptEntry | null;
+  entries: TranscriptEntry[];
+}
+
+export interface TranscriptPageResponse {
+  sessionId: string;
+  sessionVersion: string;
+  page: number;
+  pageSize: TranscriptQuery["pageSize"];
+  pageCount: number;
+  totalTurns: number;
+  totalEntries: number;
+  turns: TranscriptTurn[];
+}
+
 export interface SessionSummary {
   id: string;
   sourcePath: string;
@@ -140,11 +197,14 @@ export interface SessionSummary {
   metrics: SessionMetrics | null;
   warningCount: number;
   error: string | null;
+  sessionVersion: string;
+  attention: AttentionSummary;
 }
 
 export interface SessionsResponse {
   version: string;
   sessions: SessionSummary[];
+  attentionSessionIds: string[];
 }
 
 export interface SessionResponse {

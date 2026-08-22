@@ -425,7 +425,7 @@ export function normalizeSession(file: CodexSessionFile, read: ReadResult): Trac
   };
 }
 
-export function toSessionSummary(session: TraceSession, mtimeMs = 0): SessionSummary {
+export function toSessionSummary(session: TraceSession, mtimeMs = 0): Omit<SessionSummary, "sessionVersion" | "attention"> {
   return {
     id: session.id,
     sourcePath: session.sourcePath,

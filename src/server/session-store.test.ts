@@ -98,3 +98,45 @@ test("merges rollout files that share a Codex session ID", async () => {
   assert.equal(result.sessions[0]!.title, "Plan the viewer.");
   assert.equal(store.get("conversation-1")?.transcript.length, 2);
 });
+
+test("keeps an unchanged logical session version and merged object", async () => {
+  const reads: string[] = [];
+  const target = file("first", 10);
+  const store = storeFor(() => [target], reads);
+
+  const firstResponse = await store.refresh();
+  const firstSession = store.get("first");
+  const firstVersion = store.getVersion("first");
+  const secondResponse = await store.refresh();
+
+  assert.strictEqual(store.get("first"), firstSession);
+  assert.equal(store.getVersion("first"), firstVersion);
+  assert.equal(secondResponse.sessions[0]!.sessionVersion, firstResponse.sessions[0]!.sessionVersion);
+});
+
+test("changes only the changed logical session version", async () => {
+  const reads: string[] = [];
+  let files = [file("first", 10), file("second", 20)];
+  const store = storeFor(() => files, reads);
+
+  await store.refresh();
+  const firstVersion = store.getVersion("first");
+  const secondVersion = store.getVersion("second");
+  files = [file("first", 11), file("second", 20)];
+  await store.refresh();
+
+  assert.notEqual(store.getVersion("first"), firstVersion);
+  assert.equal(store.getVersion("second"), secondVersion);
+});
+
+test("summary payloads contain no transcript or raw records", async () => {
+  const reads: string[] = [];
+  const store = storeFor(() => [file("first", 10)], reads);
+
+  const response = await store.refresh();
+  const summary = response.sessions[0]! as unknown as Record<string, unknown>;
+
+  assert.equal("transcript" in summary, false);
+  assert.equal("rawRecords" in summary, false);
+  assert.deepEqual(response.attentionSessionIds, []);
+});

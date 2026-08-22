@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 
+import type { AttentionSummary } from "../shared/diagnostics.js";
 import type { CodexSessionFile, ReadResult, SessionMetrics, SessionSummary, SessionsResponse, TokenUsage, TraceSession } from "../shared/trace.js";
 import { discoverSessions, resolveSessionsRoot } from "./codex/discover.js";
 import { normalizeSession, toSessionSummary } from "./codex/normalize.js";
@@ -14,9 +15,22 @@ interface UnavailableEntry {
   summary: SessionSummary;
 }
 
+interface ConversationCacheEntry {
+  version: string;
+  session: TraceSession;
+}
+
 type Discover = (root: string, limit?: number) => Promise<CodexSessionFile[]>;
 type Read = (file: CodexSessionFile) => Promise<ReadResult>;
 type Normalize = (file: CodexSessionFile, read: ReadResult) => TraceSession;
+
+const NO_ATTENTION: AttentionSummary = {
+  score: 0,
+  level: null,
+  findingCount: 0,
+  highestSeverity: null,
+  leadingFindingTitle: null,
+};
 
 export class SessionStore {
   private readonly root: string;
@@ -24,6 +38,7 @@ export class SessionStore {
   private readonly read: Read;
   private readonly normalize: Normalize;
   private readonly cache = new Map<string, CacheEntry>();
+  private conversationCache = new Map<string, ConversationCacheEntry>();
   private conversations = new Map<string, TraceSession>();
   private unavailable = new Map<string, UnavailableEntry>();
 
@@ -63,6 +78,8 @@ export class SessionStore {
               metrics: null,
               warningCount: 0,
               error: conciseError(error),
+              sessionVersion: fingerprint,
+              attention: NO_ATTENTION,
             },
           });
         }
@@ -83,19 +100,39 @@ export class SessionStore {
       entries.push({ file, session: cached.session });
       grouped.set(file.sessionId, entries);
     }
-    this.conversations = new Map([...grouped.entries()].map(([sessionId, entries]) => [sessionId, mergeConversation(sessionId, entries)]));
-    const summaries = [...this.conversations.values()].map((session) => toSessionSummary(session, Math.max(...grouped.get(session.id)!.map(({ file }) => file.mtimeMs))));
+    const nextConversationCache = new Map<string, ConversationCacheEntry>();
+    for (const [sessionId, entries] of grouped) {
+      const version = entries
+        .map(({ file }) => `${file.traceId}:${file.mtimeMs}:${file.sizeBytes}`)
+        .sort()
+        .join("|");
+      const existing = this.conversationCache.get(sessionId);
+      const session = existing?.version === version ? existing.session : mergeConversation(sessionId, entries);
+      nextConversationCache.set(sessionId, { version, session });
+    }
+    this.conversationCache = nextConversationCache;
+    this.conversations = new Map([...nextConversationCache.entries()].map(([sessionId, entry]) => [sessionId, entry.session]));
+    const summaries = [...nextConversationCache.entries()].map(([sessionId, entry]) => ({
+      ...toSessionSummary(entry.session, Math.max(...grouped.get(sessionId)!.map(({ file }) => file.mtimeMs))),
+      sessionVersion: entry.version,
+      attention: NO_ATTENTION,
+    }));
 
     const maxMtime = files.reduce((maximum, file) => Math.max(maximum, file.mtimeMs), 0);
     const totalSize = files.reduce((total, file) => total + file.sizeBytes, 0);
     return {
       version: `${files.length}:${maxMtime}:${totalSize}`,
       sessions: summaries.sort((left, right) => right.mtimeMs - left.mtimeMs || left.id.localeCompare(right.id)),
+      attentionSessionIds: [],
     };
   }
 
   get(sessionId: string): TraceSession | undefined {
     return this.conversations.get(sessionId);
+  }
+
+  getVersion(sessionId: string): string | undefined {
+    return this.conversationCache.get(sessionId)?.version;
   }
 
   evidence(sessionId: string, sourcePath: string, startRow: number, endRow: number) {
