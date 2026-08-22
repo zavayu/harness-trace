@@ -6,10 +6,12 @@ const INITIAL_SESSION_COUNT = 8;
 
 interface SessionListProps {
   sessions: SessionSummary[];
+  attentionSessionIds: string[];
   selectedId: string | null;
   loading: boolean;
   error: string | null;
   onSelect: (id: string) => void;
+  onShowAttention: () => void;
   onRetry: () => void;
 }
 
@@ -38,7 +40,7 @@ function FolderIcon({ open }: { open: boolean }) {
   return open ? <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 8.5h6l1.8 2h8.2l-2 8.5H4.5z" /><path d="M3.5 8.5V6.2h6.1l1.7 2.3" /></svg> : <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.3h6l1.8 2h9.2v8.5H3.5z" /><path d="M3.5 7.3V5.5h6.1l1.7 1.8" /></svg>;
 }
 
-export function SessionList({ sessions, selectedId, loading, error, onSelect, onRetry }: SessionListProps) {
+export function SessionList({ sessions, attentionSessionIds, selectedId, loading, error, onSelect, onShowAttention, onRetry }: SessionListProps) {
   const [query, setQuery] = useState("");
   const [expandedProjects, setExpandedProjects] = useState<Set<string>>(() => new Set());
   const [expandedSessionLists, setExpandedSessionLists] = useState<Set<string>>(() => new Set());
@@ -57,6 +59,10 @@ export function SessionList({ sessions, selectedId, loading, error, onSelect, on
     });
     return [...grouped.entries()];
   }, [filtered]);
+  const attention = useMemo(() => {
+    const byId = new Map(sessions.map((session) => [session.id, session]));
+    return attentionSessionIds.map((id) => byId.get(id)).filter((session): session is SessionSummary => Boolean(session)).slice(0, 5);
+  }, [attentionSessionIds, sessions]);
   const toggleProject = (project: string) => {
     setExpandedProjects((current) => {
       const next = new Set(current);
@@ -70,6 +76,10 @@ export function SessionList({ sessions, selectedId, loading, error, onSelect, on
 
   return (
     <div className="session-browser">
+      {attention.length > 0 && <section className="rail-attention" aria-label="Needs Attention">
+        <div className="rail-attention-heading"><span>NEEDS ATTENTION</span><button onClick={onShowAttention}>View all</button></div>
+        {attention.map((session) => <button className="rail-attention-row" key={session.id} onClick={() => onSelect(session.id)}><span className={`state-dot is-${session.attention.highestSeverity ?? "information"}`} /><span>{session.title}</span><small>{session.attention.score}</small></button>)}
+      </section>}
       <label className="search-field">
         <span className="search-icon" aria-hidden="true">⌕</span>
         <input aria-label="Search sessions" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search sessions" />
