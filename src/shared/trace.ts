@@ -208,5 +208,5 @@ export interface SessionsResponse {
 }
 
 export interface SessionResponse {
-  session: TraceSession;
+  session: SessionDetail;
 }

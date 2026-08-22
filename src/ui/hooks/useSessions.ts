@@ -1,16 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { SessionResponse, SessionSummary, SessionsResponse, TraceSession } from "../../shared/trace";
+import type { SessionDetail, SessionResponse, SessionSummary, SessionsResponse, TranscriptEntryKind, TranscriptPageResponse } from "../../shared/trace";
 
 interface SessionsState {
   sessions: SessionSummary[];
+  attentionSessionIds: string[];
   version: string | null;
   loading: boolean;
   error: string | null;
 }
 
 export function useSessions(pollMs = 5_000) {
-  const [state, setState] = useState<SessionsState>({ sessions: [], version: null, loading: true, error: null });
+  const [state, setState] = useState<SessionsState>({ sessions: [], attentionSessionIds: [], version: null, loading: true, error: null });
   const versionRef = useRef<string | null>(null);
 
   const refetch = useCallback(async (signal?: AbortSignal) => {
@@ -23,7 +24,7 @@ export function useSessions(pollMs = 5_000) {
         if (previous.version === data.version) {
           return { ...previous, loading: false, error: null };
         }
-        return { sessions: data.sessions, version: data.version, loading: false, error: null };
+        return { sessions: data.sessions, attentionSessionIds: data.attentionSessionIds, version: data.version, loading: false, error: null };
       });
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
@@ -45,7 +46,7 @@ export function useSessions(pollMs = 5_000) {
 }
 
 export function useSessionDetail(sessionId: string | null, version: string | null) {
-  const [session, setSession] = useState<TraceSession | null>(null);
+  const [session, setSession] = useState<SessionDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -58,6 +59,7 @@ export function useSessionDetail(sessionId: string | null, version: string | nul
     }
 
     const controller = new AbortController();
+    const isRefreshingCurrent = session?.id === sessionId;
     setLoading(true);
     setError(null);
     void (async () => {
@@ -69,7 +71,7 @@ export function useSessionDetail(sessionId: string | null, version: string | nul
         setSession(data.session);
       } catch (error) {
         if (error instanceof DOMException && error.name === "AbortError") return;
-        setSession(null);
+        if (!isRefreshingCurrent) setSession(null);
         setError(error instanceof Error ? error.message : "Unable to load this session.");
       } finally {
         if (!controller.signal.aborted) setLoading(false);
@@ -80,4 +82,101 @@ export function useSessionDetail(sessionId: string | null, version: string | nul
   }, [sessionId, version]);
 
   return { session, loading, error };
+}
+
+const PAGE_SIZES = [10, 25, 50, 100] as const;
+
+interface TranscriptState {
+  data: TranscriptPageResponse | null;
+  loading: boolean;
+  error: string | null;
+}
+
+export function useTranscript(sessionId: string | null, sessionVersion: string | null) {
+  const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [kinds, setKinds] = useState<Set<TranscriptEntryKind>>(() => new Set());
+  const [failedToolsOnly, setFailedToolsOnly] = useState(false);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<(typeof PAGE_SIZES)[number]>(25);
+  const [state, setState] = useState<TranscriptState>({ data: null, loading: false, error: null });
+  const kindsKey = useMemo(() => [...kinds].sort().join(","), [kinds]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQuery(query), 150);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
+  useEffect(() => {
+    setQuery("");
+    setDebouncedQuery("");
+    setKinds(new Set());
+    setFailedToolsOnly(false);
+    setPage(1);
+    setPageSize(25);
+    setState({ data: null, loading: false, error: null });
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (!sessionId || !sessionVersion) return;
+    const controller = new AbortController();
+    setState((previous) => ({ ...previous, loading: true, error: null }));
+    const search = new URLSearchParams({
+      id: sessionId,
+      query: debouncedQuery,
+      kinds: kindsKey,
+      failedToolsOnly: String(failedToolsOnly),
+      page: String(page),
+      pageSize: String(pageSize),
+    });
+    void (async () => {
+      try {
+        const response = await fetch(`/api/transcript?${search.toString()}`, { signal: controller.signal });
+        if (response.status === 404) throw new Error("This session is no longer available.");
+        if (!response.ok) throw new Error(`Transcript request failed (${response.status}).`);
+        const data = await response.json() as TranscriptPageResponse;
+        setState({ data, loading: false, error: null });
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        setState((previous) => ({ ...previous, loading: false, error: error instanceof Error ? error.message : "Unable to load this transcript page." }));
+      }
+    })();
+    return () => controller.abort();
+  }, [debouncedQuery, failedToolsOnly, kindsKey, page, pageSize, sessionId, sessionVersion]);
+
+  const toggleKind = useCallback((kind: TranscriptEntryKind) => {
+    setKinds((current) => {
+      const next = new Set(current);
+      next.has(kind) ? next.delete(kind) : next.add(kind);
+      return next;
+    });
+    setPage(1);
+  }, []);
+  const toggleFailedTools = useCallback(() => {
+    setFailedToolsOnly((value) => !value);
+    setPage(1);
+  }, []);
+  const changeQuery = useCallback((value: string) => {
+    setQuery(value);
+    setPage(1);
+  }, []);
+  const changePageSize = useCallback((value: number) => {
+    if (!PAGE_SIZES.includes(value as (typeof PAGE_SIZES)[number])) return;
+    setPageSize(value as (typeof PAGE_SIZES)[number]);
+    setPage(1);
+  }, []);
+
+  return {
+    ...state,
+    query,
+    kinds,
+    failedToolsOnly,
+    page,
+    pageSize,
+    setPage,
+    setQuery: changeQuery,
+    toggleKind,
+    toggleFailedTools,
+    setPageSize: changePageSize,
+  };
 }

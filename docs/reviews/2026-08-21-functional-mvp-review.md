@@ -1,0 +1,31 @@
+# Functional MVP Review
+
+This record contains measurements and decisions only. Do not add prompts, model output, raw JSONL, sensitive paths, or other trace payloads.
+
+## Gate A — Performance
+
+- Status: Pending human review
+- Sessions reviewed: None
+- Measurements: Automated local API check on 2026-08-22 returned a 357,205-byte session-detail response with no transcript field; the corresponding transcript request returned 10 of 240 turns on page 1.
+- Required revisions: None
+
+## Gate B — Diagnostic Foundation
+
+- Status: Pending human review
+
+## Gate C — Initial Detector Set
+
+- Status: Pending human review
+
+## Gate D — Investigation Interface
+
+- Status: Pending human review
+
+## Gate E — MVP Acceptance
+
+- Status: Pending human review
+
+## Detector Calibration
+
+| Detector | Version | False positives | Missed patterns | Decision |
+|---|---:|---:|---:|---|

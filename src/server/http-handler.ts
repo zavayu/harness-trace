@@ -2,6 +2,8 @@ import { readFile, stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, relative, resolve, sep } from "node:path";
 
+import { emptyDiagnosticReport } from "../shared/diagnostics.js";
+import type { SessionDetail, TranscriptEntryKind, TranscriptQuery, TraceSession } from "../shared/trace.js";
 import type { SessionStore } from "./session-store.js";
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -17,15 +19,60 @@ function json(response: ServerResponse, status: number, payload: unknown): void 
   response.end(JSON.stringify(payload));
 }
 
-function detailPayload(session: NonNullable<ReturnType<SessionStore["get"]>>) {
+const TRANSCRIPT_KINDS: TranscriptEntryKind[] = ["operator", "model", "thinking", "tool", "final"];
+const TRANSCRIPT_PAGE_SIZES = [10, 25, 50, 100] as const;
+
+export function toSessionDetail(session: TraceSession, sessionVersion: string): SessionDetail {
+  const toolCounts = new Map<string, number>();
+  for (const entry of session.transcript) {
+    if (entry.tool) toolCounts.set(entry.tool.name, (toolCounts.get(entry.tool.name) ?? 0) + 1);
+  }
   return {
-    ...session,
-    // Raw JSON is preserved server-side and fetched only when an operator opens
-    // evidence. It is routinely tens of megabytes for long-running conversations.
-    rawRecords: [],
-    // Tool input/output is already represented by transcript entries; the chart
-    // only needs inference token data, so avoid transmitting the same payload twice.
-    turns: session.turns.map((turn) => ({ ...turn, inferences: turn.inferences.map((inference) => ({ ...inference, tools: [] })) })),
+    id: session.id,
+    sourcePath: session.sourcePath,
+    title: session.title,
+    cwd: session.cwd,
+    state: session.state,
+    startMs: session.startMs,
+    endMs: session.endMs,
+    metrics: session.metrics,
+    warnings: session.warnings,
+    sessionVersion,
+    turnCount: session.turns.length,
+    contextSeries: session.turns.flatMap((turn) => turn.inferences.map((inference) => ({
+      inferenceId: inference.id,
+      turnId: turn.id,
+      ordinal: inference.ordinal,
+      tokens: inference.tokens.input + inference.tokens.cachedInput,
+      source: inference.source,
+    }))),
+    toolUsage: [...toolCounts.entries()]
+      .map(([name, count]) => ({ name, count }))
+      .sort((left, right) => right.count - left.count || left.name.localeCompare(right.name)),
+    diagnostics: emptyDiagnosticReport(session.id),
+  };
+}
+
+export function parseTranscriptQuery(url: URL): TranscriptQuery | { error: string } {
+  const kindsValue = url.searchParams.get("kinds") ?? "";
+  const kinds = kindsValue === "" ? [] : kindsValue.split(",");
+  if (kinds.some((kind) => !TRANSCRIPT_KINDS.includes(kind as TranscriptEntryKind))) return { error: "Unknown transcript entry kind." };
+
+  const failedToolsOnly = url.searchParams.get("failedToolsOnly") ?? "false";
+  if (failedToolsOnly !== "true" && failedToolsOnly !== "false") return { error: "failedToolsOnly must be true or false." };
+
+  const pageValue = url.searchParams.get("page") ?? "1";
+  if (!/^[1-9]\d*$/.test(pageValue)) return { error: "page must be a positive integer." };
+  const pageSizeValue = Number.parseInt(url.searchParams.get("pageSize") ?? "25", 10);
+  if (!TRANSCRIPT_PAGE_SIZES.includes(pageSizeValue as typeof TRANSCRIPT_PAGE_SIZES[number])) return { error: "pageSize must be 10, 25, 50, or 100." };
+
+  return {
+    query: url.searchParams.get("query") ?? "",
+    kinds: kinds as TranscriptEntryKind[],
+    failedToolsOnly: failedToolsOnly === "true",
+    page: Number.parseInt(pageValue, 10),
+    pageSize: pageSizeValue as TranscriptQuery["pageSize"],
+    focusTurnId: url.searchParams.get("focusTurnId") || null,
   };
 }
 
@@ -79,10 +126,31 @@ export function createRequestHandler(store: SessionStore, staticRoot?: string) {
       await store.refresh();
       const id = url.searchParams.get("id");
       const session = id ? store.get(id) : undefined;
-      if (!session) {
+      const version = id ? store.getVersion(id) : undefined;
+      if (!session || !version) {
         json(response, 404, { error: "Session not found" });
       } else {
-        json(response, 200, { session: detailPayload(session) });
+        json(response, 200, { session: toSessionDetail(session, version) });
+      }
+      return;
+    }
+    if (url.pathname === "/api/transcript") {
+      await store.refresh();
+      const id = url.searchParams.get("id");
+      if (!id) {
+        json(response, 400, { error: "A session id is required." });
+        return;
+      }
+      const query = parseTranscriptQuery(url);
+      if ("error" in query) {
+        json(response, 400, query);
+        return;
+      }
+      const transcript = store.transcript(id, query);
+      if (!transcript) {
+        json(response, 404, { error: "Session not found" });
+      } else {
+        json(response, 200, transcript);
       }
       return;
     }

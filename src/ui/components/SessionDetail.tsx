@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 
-import type { TraceSession } from "../../shared/trace";
+import type { SessionDetail as SessionDetailData } from "../../shared/trace";
 
 import { RawInspector } from "./RawInspector";
 import { Transcript } from "./Transcript";
@@ -22,19 +22,20 @@ function Metric({ label, value, note }: { label: string; value: string; note?: s
   return <div className="dashboard-metric"><span>{label}</span><strong>{value}</strong>{note && <small>{note}</small>}</div>;
 }
 
-function ContextChart({ session }: { session: TraceSession }) {
+function ContextChart({ session }: { session: SessionDetailData }) {
   const [mode, setMode] = useState<"tokens" | "percent">("tokens");
   const [activeBar, setActiveBar] = useState<{ index: number; value: number; percent: number; x: number } | null>(null);
   const plotRef = useRef<HTMLDivElement>(null);
-  const values = session.turns.flatMap((turn) => turn.inferences.map((inference) => inference.tokens.input + inference.tokens.cachedInput));
-  const maximum = Math.max(...values, 1);
+  const values = session.contextSeries;
+  const maximum = Math.max(...values.map((point) => point.tokens), 1);
   const scale = session.metrics.contextWindowTokens ?? maximum;
   const peak = session.metrics.peakContextTokens ?? 0;
   return <section className="chart-card context-chart">
     <header><span>CONTEXT WINDOW OVER TIME</span><div className="chart-actions"><small>{session.metrics.inferenceCount} inferences</small><button className="chart-toggle" onClick={() => setMode((current) => current === "tokens" ? "percent" : "tokens")}>{mode === "tokens" ? "Show %" : "Show tokens"}</button></div></header>
     <div className="context-plot" ref={plotRef}>
       <div className="context-axis"><span>{mode === "tokens" ? compact(scale) : "100%"}</span><span>{mode === "tokens" ? compact(Math.round(scale / 2)) : "50%"}</span><span>0</span></div>
-      <div className="bar-chart" onMouseLeave={() => setActiveBar(null)}>{values.length === 0 ? <div className="chart-empty">No completed inference windows.</div> : values.map((value, index) => {
+      <div className="bar-chart" onMouseLeave={() => setActiveBar(null)}>{values.length === 0 ? <div className="chart-empty">No completed inference windows.</div> : values.map((point, index) => {
+        const value = point.tokens;
         const percent = value / scale * 100;
         const height = Math.max(5, Math.min(percent, 100));
         const exact = mode === "tokens" ? `${compact(value)} tokens` : `${percent.toFixed(1)}% of ${compact(scale)} token window`;
@@ -53,17 +54,13 @@ function ContextChart({ session }: { session: TraceSession }) {
   </section>;
 }
 
-function ToolChart({ session }: { session: TraceSession }) {
-  const tools = useMemo(() => {
-    const counts = new Map<string, number>();
-    session.transcript.filter((entry) => entry.tool).forEach((entry) => counts.set(entry.label, (counts.get(entry.label) ?? 0) + 1));
-    return [...counts.entries()].sort(([, left], [, right]) => right - left).slice(0, 6);
-  }, [session]);
-  const maximum = Math.max(...tools.map(([, count]) => count), 1);
-  return <section className="chart-card tool-chart"><header><span>TOOL CALLS</span><small>{session.metrics.toolCount} total</small></header><div className="tool-bars">{tools.length === 0 ? <div className="chart-empty">No tool calls recorded.</div> : tools.map(([name, count]) => <div className="tool-bar" key={name}><span title={name}>{name}</span><i><b style={{ width: `${count / maximum * 100}%` }} /></i><em>{count}</em></div>)}</div></section>;
+function ToolChart({ session }: { session: SessionDetailData }) {
+  const tools = useMemo(() => session.toolUsage.slice(0, 6), [session.toolUsage]);
+  const maximum = Math.max(...tools.map(({ count }) => count), 1);
+  return <section className="chart-card tool-chart"><header><span>TOOL CALLS</span><small>{session.metrics.toolCount} total</small></header><div className="tool-bars">{tools.length === 0 ? <div className="chart-empty">No tool calls recorded.</div> : tools.map(({ name, count }) => <div className="tool-bar" key={name}><span title={name}>{name}</span><i><b style={{ width: `${count / maximum * 100}%` }} /></i><em>{count}</em></div>)}</div></section>;
 }
 
-export function SessionDetail({ session, refreshing = false }: { session: TraceSession; refreshing?: boolean }) {
+export function SessionDetail({ session, refreshing = false }: { session: SessionDetailData; refreshing?: boolean }) {
   const [selection, setSelection] = useState<SourceSelection | null>(null);
   const { tokens } = session.metrics;
   const cacheRate = session.metrics.cacheHitRate === null ? "—" : `${(session.metrics.cacheHitRate * 100).toFixed(1)}%`;
@@ -71,7 +68,7 @@ export function SessionDetail({ session, refreshing = false }: { session: TraceS
   return <main className="session-workbench">
     <header className="workbench-header">
       <div><div className="eyebrow">SESSION OVERVIEW · {session.state.toUpperCase()}</div><h1>{session.title}</h1><div className="detail-path" title={session.sourcePath}>{session.cwd ?? "Unknown workspace"} · {session.sourcePath}</div></div>
-      <div className="header-facts"><span>{session.turns.length} turns</span><span>{session.metrics.toolCount} tool calls</span><span>{duration(session.metrics.durationMs)}</span>{refreshing && <span className="refresh-indicator">Refreshing session…</span>}</div>
+      <div className="header-facts"><span>{session.turnCount} turns</span><span>{session.metrics.toolCount} tool calls</span><span>{duration(session.metrics.durationMs)}</span>{refreshing && <span className="refresh-indicator">Refreshing session…</span>}</div>
     </header>
     <section className="dashboard-metrics" aria-label="Session metrics">
       <Metric label="TOTAL INPUT" value={compact(tokens.input + tokens.cachedInput)} note={`${compact(tokens.cachedInput)} cached`} />
@@ -82,7 +79,7 @@ export function SessionDetail({ session, refreshing = false }: { session: TraceS
       <Metric label="DURATION" value={duration(session.metrics.durationMs)} note={session.state} />
     </section>
     <section className="chart-grid"><ContextChart session={session} /><ToolChart session={session} /></section>
-    <section className="transcript-panel"><header className="transcript-heading"><div><span className="eyebrow">SESSION TRANSCRIPT</span><h2>What happened</h2></div><p>Search, filter, and page through the session. Expand any row for complete recorded content.</p></header><Transcript session={session} onInspect={setSelection} /></section>
+    <section className="transcript-panel"><header className="transcript-heading"><div><span className="eyebrow">SESSION TRANSCRIPT</span><h2>What happened</h2></div><p>Search, filter, and page through the session. Expand any row for complete recorded content.</p></header><Transcript sessionId={session.id} sessionVersion={session.sessionVersion} onInspect={setSelection} /></section>
     <RawInspector sessionId={session.id} selection={selection} onClose={() => setSelection(null)} />
   </main>;
 }

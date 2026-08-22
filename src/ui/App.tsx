@@ -5,11 +5,12 @@ import { SessionList } from "./components/SessionList";
 import { useSessionDetail, useSessions } from "./hooks/useSessions";
 
 export function App() {
-  const { sessions, version, loading, error, refetch } = useSessions();
+  const { sessions, loading, error, refetch } = useSessions();
   const [theme, setTheme] = useState<"dark" | "light">(() => localStorage.getItem("harness-trace-theme") === "light" ? "light" : "dark");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const detail = useSessionDetail(selectedId, version);
+  const selectedSummary = sessions.find((session) => session.id === selectedId) ?? null;
+  const detail = useSessionDetail(selectedId, selectedSummary?.sessionVersion ?? null);
 
   useEffect(() => {
     if (selectedId && !sessions.some((session) => session.id === selectedId)) {

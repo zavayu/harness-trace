@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 4173",
-    "test": "tsx --test src/server/codex/reader.test.ts src/server/codex/normalize.test.ts src/server/session-store.test.ts src/server/transcript-query.test.ts",
+    "test": "tsx --test src/server/codex/reader.test.ts src/server/codex/normalize.test.ts src/server/session-store.test.ts src/server/transcript-query.test.ts src/server/http-handler.test.ts",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
     "build": "npm run typecheck && vite build && tsc -p tsconfig.server.json",
     "start": "node dist-server/server/index.js",
