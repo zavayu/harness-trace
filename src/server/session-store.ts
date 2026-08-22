@@ -1,10 +1,11 @@
 import { resolve } from "node:path";
 
 import type { AttentionSummary } from "../shared/diagnostics.js";
-import type { CodexSessionFile, ReadResult, SessionMetrics, SessionSummary, SessionsResponse, TokenUsage, TraceSession } from "../shared/trace.js";
+import type { CodexSessionFile, ReadResult, SessionMetrics, SessionSummary, SessionsResponse, TokenUsage, TraceSession, TranscriptPageResponse, TranscriptQuery } from "../shared/trace.js";
 import { discoverSessions, resolveSessionsRoot } from "./codex/discover.js";
 import { normalizeSession, toSessionSummary } from "./codex/normalize.js";
 import { readSessionFile } from "./codex/reader.js";
+import { queryTranscript } from "./transcript-query.js";
 
 interface CacheEntry {
   fingerprint: string;
@@ -133,6 +134,12 @@ export class SessionStore {
 
   getVersion(sessionId: string): string | undefined {
     return this.conversationCache.get(sessionId)?.version;
+  }
+
+  transcript(sessionId: string, query: TranscriptQuery): TranscriptPageResponse | undefined {
+    const session = this.conversations.get(sessionId);
+    const sessionVersion = this.getVersion(sessionId);
+    return session && sessionVersion ? { ...queryTranscript(session, query), sessionVersion } : undefined;
   }
 
   evidence(sessionId: string, sourcePath: string, startRow: number, endRow: number) {
