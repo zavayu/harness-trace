@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Markdown from "react-markdown";
 
-import type { TranscriptEntry, TranscriptEntryKind, TraceSession } from "../../shared/trace";
+import type { SourceRange, TranscriptEntry, TranscriptEntryKind, TraceSession } from "../../shared/trace";
 
 import type { SourceSelection } from "./TraceTree";
 
@@ -58,8 +59,11 @@ function TranscriptRow({ entry, index, onInspect }: { entry: TranscriptEntry; in
       {entry.tool ? <>
         <section><span>INPUT</span><pre>{entry.tool.input}</pre></section>
         <section><span>OUTPUT</span><pre>{entry.tool.output ?? "No structurally paired tool result was recorded."}</pre></section>
-      </> : <section><span>FULL MESSAGE</span><pre>{entry.content ?? "This Codex record did not include readable message content."}</pre></section>}
-      <button className="evidence-link" onClick={() => onInspect({ entityId: entry.id, source: entry.source })}>View raw source rows {entry.source.startRow}–{entry.source.endRow}</button>
+        <button className="evidence-link" onClick={() => onInspect({ entityId: entry.id, source: entry.source })}>View raw source rows {entry.source.startRow}–{entry.source.endRow}</button>
+      </> : entry.kind === "model" || entry.kind === "final" ? <MarkdownMessage content={entry.content ?? entry.preview ?? "This Codex record did not include readable message content."} entityId={entry.id} source={entry.source} onInspect={onInspect} /> : <>
+        <section><span>FULL MESSAGE</span><pre>{entry.content ?? "This Codex record did not include readable message content."}</pre></section>
+        <button className="evidence-link" onClick={() => onInspect({ entityId: entry.id, source: entry.source })}>View raw source rows {entry.source.startRow}–{entry.source.endRow}</button>
+      </>}
     </div>
   </details>;
 }
@@ -90,6 +94,17 @@ function compactTokens(value: number): string {
   return value >= 1_000 ? `${(value / 1_000).toFixed(1)}K` : String(value);
 }
 
+function MarkdownMessage({ content, entityId, source, onInspect }: { content: string; entityId: string; source: SourceRange; onInspect: TranscriptProps["onInspect"] }) {
+  const [view, setView] = useState<"rendered" | "source">("rendered");
+  return <div className="turn-message-expanded">
+    <button type="button" className="message-view-toggle" aria-label={`Switch to ${view === "rendered" ? "source" : "preview"} view`} aria-pressed={view === "source"} onClick={() => setView((current) => current === "rendered" ? "source" : "rendered")}>
+      <span aria-hidden="true">{view === "rendered" ? "</>" : "¶"}</span>{view === "rendered" ? "Source" : "Preview"}
+    </button>
+    {view === "rendered" ? <div className="markdown-message"><Markdown>{content}</Markdown></div> : <pre className="markdown-source">{content}</pre>}
+    <button className="evidence-link" onClick={() => onInspect({ entityId, source })}>View raw source rows {source.startRow}–{source.endRow}</button>
+  </div>;
+}
+
 function TurnGroupRow({ group, onInspect, visibleEntries, isFiltered }: { group: TurnGroup; onInspect: TranscriptProps["onInspect"]; visibleEntries: Array<{ entry: TranscriptEntry; index: number }>; isFiltered: boolean }) {
   const visibleIds = new Set(visibleEntries.map(({ entry }) => entry.id));
   const operator = isFiltered ? (visibleIds.has(group.operator?.id ?? "") ? group.operator : null) : group.operator;
@@ -100,7 +115,7 @@ function TurnGroupRow({ group, onInspect, visibleEntries, isFiltered }: { group:
   return <section className="transcript-turn">
     {operator && <details className="turn-message turn-user">
       <summary><span className="turn-phase-icon"><RoleIcon kind="operator" /></span><span className="turn-phase-label">USER</span><em>{operator?.preview ?? promptText}</em></summary>
-      <div><pre>{promptText}</pre><button className="evidence-link" onClick={() => onInspect({ entityId: operator.id, source: operator.source })}>View raw source rows {operator.source.startRow}–{operator.source.endRow}</button></div>
+      <MarkdownMessage content={promptText} entityId={operator.id} source={operator.source} onInspect={onInspect} />
     </details>}
     {workEntries.length > 0 && <details className="turn-work">
       <summary><span className="turn-phase-icon"><RoleIcon kind="thinking" /></span><span className="turn-phase-label">INNER WORK</span><span className="turn-work-metrics">{group.model && `${group.model} · `}{workEntries.length} events · {compactTokens(group.inputTokens)} in · {compactTokens(group.outputTokens)} out · {group.toolCount} tools{group.errorCount > 0 ? ` · ${group.errorCount} failed` : ""}{group.durationMs === null ? "" : ` · ${duration(group.durationMs)}`}</span></summary>
@@ -108,7 +123,7 @@ function TurnGroupRow({ group, onInspect, visibleEntries, isFiltered }: { group:
     </details>}
     {final && <details className="turn-final">
       <summary><span className="turn-phase-icon"><RoleIcon kind="model" /></span><span className="turn-phase-label">CODEX</span><em>{final.preview ?? finalText}</em></summary>
-      <div><pre>{finalText}</pre><button className="evidence-link" onClick={() => onInspect({ entityId: final.id, source: final.source })}>View raw source rows {final.source.startRow}–{final.source.endRow}</button></div>
+      <MarkdownMessage content={finalText} entityId={final.id} source={final.source} onInspect={onInspect} />
     </details>}
   </section>;
 }
