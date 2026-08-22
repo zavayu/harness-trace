@@ -52,6 +52,31 @@ function responseIs(record: RawRecord, type: string): boolean {
   return record.type === "response_item" && payloadType(record) === type;
 }
 
+function responseRoleIs(record: RawRecord, role: string): boolean {
+  return responseIs(record, "message") && stringAt(record.payload, "role") === role;
+}
+
+function isFinalAnswer(record: RawRecord): boolean {
+  return responseRoleIs(record, "assistant") && stringAt(record.payload, "phase") === "final_answer";
+}
+
+function operatorPrompt(records: RawRecord[]): string {
+  // Desktop traces can record ambient context and the operator's request as separate
+  // user messages within a single turn. The last user message is the request that
+  // initiated the work, whereas the earlier one is normally context plumbing.
+  const responsePrompt = records
+    .filter((record) => responseRoleIs(record, "user"))
+    .map(responseText)
+    .filter((value): value is string => Boolean(value?.trim()))
+    .at(-1);
+  if (responsePrompt) return responsePrompt;
+
+  return records
+    .filter((record) => eventIs(record, "user_message"))
+    .map((record) => stringAt(record.payload, "message"))
+    .find((value): value is string => Boolean(value?.trim())) ?? "";
+}
+
 function toMs(timestamp: string | null): number | null {
   if (!timestamp) return null;
   const result = Date.parse(timestamp);
@@ -207,6 +232,7 @@ function transcript(turns: Turn[], records: RawRecord[]): TranscriptEntry[] {
       if (!value) return [];
       const role = stringAt(record.payload, "role");
       if (role === "user") return [{ ...base, kind: "operator", label: "Operator input", preview: cap(value), content: value, tool: null }];
+      if (isFinalAnswer(record)) return [{ ...base, kind: "final", label: "Final response", preview: cap(value), content: value, tool: null }];
       return [{ ...base, kind: "model", label: "Model response", preview: cap(value), content: value, tool: null }];
     }
     if (responseIs(record, "reasoning")) {
@@ -328,10 +354,7 @@ function createTurns(file: CodexSessionFile, records: RawRecord[]): Turn[] {
     const endRecord = item.terminal ?? item.records.at(-1) ?? item.start;
     const startMs = toMs(item.start.timestamp);
     const endMs = toMs(endRecord.timestamp);
-    const prompt = item.records
-      .filter((record) => eventIs(record, "user_message"))
-      .map((record) => stringAt(record.payload, "message"))
-      .find((value): value is string => Boolean(value?.trim())) ?? "";
+    const prompt = operatorPrompt(item.records);
     return {
       id,
       codexTurnId: item.turnId,
@@ -348,10 +371,7 @@ function createTurns(file: CodexSessionFile, records: RawRecord[]): Turn[] {
 }
 
 function sessionTitle(records: RawRecord[]): string {
-  const value = records
-    .filter((record) => eventIs(record, "user_message"))
-    .map((record) => stringAt(record.payload, "message"))
-    .find((item): item is string => Boolean(item?.trim()));
+  const value = operatorPrompt(records);
   return value ? titleCap(value.replace(/\s+/g, " ").trim()) : "Untitled Codex session";
 }
 

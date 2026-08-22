@@ -6,6 +6,7 @@ import { normalizeSession } from "./normalize.js";
 
 const file: CodexSessionFile = {
   sessionId: "session-1",
+  traceId: "trace-1",
   path: "/trace/rollout.jsonl",
   mtimeMs: 100,
   sizeBytes: 1000,
@@ -92,7 +93,7 @@ test("creates a readable transcript with semantic message and tool entries", () 
     record(2, "response_item", { type: "message", role: "user", content: [{ type: "input_text", text: "Inspect the current project." }] }),
     record(3, "response_item", { type: "function_call", name: "shell", call_id: "call-a", arguments: "git status --short" }),
     record(4, "response_item", { type: "function_call_output", call_id: "call-a", output: " M src/ui/App.tsx" }),
-    record(5, "response_item", { type: "message", role: "assistant", content: [{ type: "output_text", text: "I found one modified file." }] }),
+    record(5, "response_item", { type: "message", role: "assistant", phase: "commentary", content: [{ type: "output_text", text: "I found one modified file." }] }),
     record(6, "event_msg", { type: "token_count", info: { last_token_usage: { input_tokens: 100, cached_input_tokens: 25, output_tokens: 5, reasoning_output_tokens: 0 } } }),
     record(7, "event_msg", { type: "agent_message", message: "The project has one modified file." }),
     record(8, "event_msg", { type: "task_complete", turn_id: "turn-a" }),
@@ -107,4 +108,19 @@ test("creates a readable transcript with semantic message and tool entries", () 
   assert.equal(session.metrics.peakContextTokens, 100);
   assert.equal(session.metrics.contextWindowTokens, 200_000);
   assert.equal(session.metrics.cacheHitRate, .25);
+});
+
+test("uses response-item user prompts and final-answer phases from desktop traces", () => {
+  const session = normalizeSession(file, read([
+    record(0, "event_msg", { type: "task_started", turn_id: "turn-a" }),
+    record(1, "response_item", { type: "message", role: "user", content: [{ type: "input_text", text: "<environment_context>irrelevant</environment_context>" }] }),
+    record(2, "response_item", { type: "message", role: "user", content: [{ type: "input_text", text: "Summarize the current trace." }] }),
+    record(3, "response_item", { type: "message", role: "assistant", phase: "final_answer", content: [{ type: "output_text", text: "The trace is complete." }] }),
+    token(4, { input_tokens: 10, cached_input_tokens: 0, output_tokens: 2, reasoning_output_tokens: 0 }),
+    record(5, "event_msg", { type: "task_complete", turn_id: "turn-a" }),
+  ]));
+
+  assert.equal(session.turns[0]!.prompt, "Summarize the current trace.");
+  assert.equal(session.transcript.find((entry) => entry.kind === "final")?.content, "The trace is complete.");
+  assert.equal(session.transcript.filter((entry) => entry.kind === "model").length, 0);
 });

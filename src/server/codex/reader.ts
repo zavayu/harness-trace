@@ -37,7 +37,7 @@ export async function readSessionFile(file: CodexSessionFile): Promise<ReadResul
 
     const supportStatus: SupportStatus = SUPPORTED_TYPES.has(value.type) ? "supported" : "unknown";
     records.push({
-      id: `${file.sessionId}:row:${row}`,
+      id: `${file.traceId}:row:${row}`,
       sessionId: file.sessionId,
       timestamp: typeof value.timestamp === "string" ? value.timestamp : null,
       type: value.type,

@@ -5,7 +5,7 @@ import type { CodexSessionFile, ReadResult, TraceSession } from "../shared/trace
 import { SessionStore } from "./session-store.js";
 
 function file(id: string, sizeBytes: number, mtimeMs = 100): CodexSessionFile {
-  return { sessionId: id, path: `C:/trace/${id}.jsonl`, sizeBytes, mtimeMs };
+  return { sessionId: id, traceId: id, path: `C:/trace/${id}.jsonl`, sizeBytes, mtimeMs };
 }
 
 function trace(sessionFile: CodexSessionFile): TraceSession {
@@ -22,6 +22,14 @@ function trace(sessionFile: CodexSessionFile): TraceSession {
     turns: [],
     transcript: [],
     rawRecords: [],
+  };
+}
+
+function segment(sessionId: string, traceId: string, startMs: number, prompt: string): { file: CodexSessionFile; session: TraceSession } {
+  const sessionFile = { sessionId, traceId, path: `C:/trace/${traceId}.jsonl`, sizeBytes: 10, mtimeMs: startMs };
+  return {
+    file: sessionFile,
+    session: { ...trace(sessionFile), startMs, endMs: startMs + 10, title: prompt, transcript: [{ id: `${traceId}:operator`, kind: "operator", label: "Operator input", preview: prompt, content: prompt, model: null, startMs, endMs: startMs, durationMs: 0, tokens: null, tool: null, source: { sourcePath: sessionFile.path, startRow: 0, endRow: 0 } }] },
   };
 }
 
@@ -70,4 +78,23 @@ test("removes a session that leaves the discovered slice", async () => {
   await store.refresh();
 
   assert.equal(store.get("first"), undefined);
+});
+
+test("merges rollout files that share a Codex session ID", async () => {
+  const first = segment("conversation-1", "trace-a", 10, "Plan the viewer.");
+  const second = segment("conversation-1", "trace-b", 20, "Implement the viewer.");
+  const sessions = new Map([[first.file.path, first.session], [second.file.path, second.session]]);
+  const store = new SessionStore({
+    root: "C:/trace",
+    discover: async () => [first.file, second.file],
+    read: async () => ({ records: [], warnings: [], ignoredTrailingFragment: false }),
+    normalize: (sessionFile) => sessions.get(sessionFile.path)!,
+  });
+
+  const result = await store.refresh();
+
+  assert.equal(result.sessions.length, 1);
+  assert.equal(result.sessions[0]!.id, "conversation-1");
+  assert.equal(result.sessions[0]!.title, "Plan the viewer.");
+  assert.equal(store.get("conversation-1")?.transcript.length, 2);
 });

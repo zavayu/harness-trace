@@ -23,7 +23,10 @@ export interface RawRecord extends SourceRange {
 }
 
 export interface CodexSessionFile {
+  /** Stable identifier for the logical Codex conversation. */
   sessionId: string;
+  /** Identifier for this physical rollout file within the conversation. */
+  traceId: string;
   path: string;
   mtimeMs: number;
   sizeBytes: number;

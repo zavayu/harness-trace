@@ -17,6 +17,18 @@ function json(response: ServerResponse, status: number, payload: unknown): void 
   response.end(JSON.stringify(payload));
 }
 
+function detailPayload(session: NonNullable<ReturnType<SessionStore["get"]>>) {
+  return {
+    ...session,
+    // Raw JSON is preserved server-side and fetched only when an operator opens
+    // evidence. It is routinely tens of megabytes for long-running conversations.
+    rawRecords: [],
+    // Tool input/output is already represented by transcript entries; the chart
+    // only needs inference token data, so avoid transmitting the same payload twice.
+    turns: session.turns.map((turn) => ({ ...turn, inferences: turn.inferences.map((inference) => ({ ...inference, tools: [] })) })),
+  };
+}
+
 function isInside(root: string, target: string): boolean {
   const path = relative(root, target);
   return path === "" || (!path.startsWith(`..${sep}`) && path !== ".." && !path.includes(`..${sep}`));
@@ -70,8 +82,23 @@ export function createRequestHandler(store: SessionStore, staticRoot?: string) {
       if (!session) {
         json(response, 404, { error: "Session not found" });
       } else {
-        json(response, 200, { session });
+        json(response, 200, { session: detailPayload(session) });
       }
+      return;
+    }
+    if (url.pathname === "/api/evidence") {
+      await store.refresh();
+      const id = url.searchParams.get("id");
+      const sourcePath = url.searchParams.get("sourcePath");
+      const startRow = Number.parseInt(url.searchParams.get("startRow") ?? "", 10);
+      const endRow = Number.parseInt(url.searchParams.get("endRow") ?? "", 10);
+      if (!id || !sourcePath || !Number.isInteger(startRow) || !Number.isInteger(endRow) || startRow < 0 || endRow < startRow) {
+        json(response, 400, { error: "Valid evidence parameters are required." });
+        return;
+      }
+      const evidence = store.evidence(id, sourcePath, startRow, endRow);
+      if (!evidence) json(response, 404, { error: "Session not found." });
+      else json(response, 200, evidence);
       return;
     }
     if (url.pathname.startsWith("/api/")) {

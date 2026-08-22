@@ -47,7 +47,7 @@ export function App() {
         </div>
       </aside>
 
-      {detail.loading && <main className="empty-state"><div className="eyebrow">LOCAL TRACE VIEWER</div><h1>Loading session…</h1></main>}
+      {detail.loading && (!detail.session || detail.session.id !== selectedId) && <main className="empty-state"><div className="eyebrow">LOCAL TRACE VIEWER</div><h1>Loading session…</h1></main>}
       {detail.error && <main className="empty-state"><div className="eyebrow">LOCAL TRACE VIEWER</div><h1>Session unavailable</h1><p>{detail.error}</p></main>}
       {!selectedId && !detail.loading && <main className="empty-state">
         <div className="eyebrow">LOCAL TRACE VIEWER</div>
@@ -66,7 +66,7 @@ export function App() {
           <div className="preview-row"><span /><i /><b /></div>
         </div>
       </main>}
-      {detail.session && !detail.loading && <SessionDetail key={detail.session.id} session={detail.session} />}
+      {detail.session && detail.session.id === selectedId && <SessionDetail key={detail.session.id} session={detail.session} refreshing={detail.loading} />}
     </div>
   );
 }

@@ -13,7 +13,7 @@ async function temporaryDirectory(): Promise<string> {
 }
 
 function file(path: string): CodexSessionFile {
-  return { sessionId: "session-1", path, mtimeMs: 0, sizeBytes: 0 };
+  return { sessionId: "session-1", traceId: "trace-1", path, mtimeMs: 0, sizeBytes: 0 };
 }
 
 test("keeps valid rows around malformed JSON and reports its physical row", async (t) => {
