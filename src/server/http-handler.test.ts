@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { TraceSession } from "../shared/trace.js";
+import { emptyDiagnosticReport } from "../shared/diagnostics.js";
 import { parseTranscriptQuery, toSessionDetail } from "./http-handler.js";
 
 function session(): TraceSession {
@@ -53,6 +54,16 @@ test("session detail excludes transcript, turns, and raw records", () => {
   assert.equal("rawRecords" in detail, false);
   assert.equal((detail.contextSeries as Array<{ inferenceId: string }>)[0]!.inferenceId, "inference-1");
   assert.deepEqual(detail.toolUsage, [{ name: "exec", count: 1 }]);
+});
+
+test("session detail receives the full diagnostic report without trace payloads", () => {
+  const diagnostics = emptyDiagnosticReport("session-1");
+  diagnostics.attention = { score: 4, level: "watch", findingCount: 1, highestSeverity: "warning", leadingFindingTitle: "Slow tool operation" };
+  const detail = toSessionDetail(session(), "version-1", diagnostics);
+
+  assert.strictEqual(detail.diagnostics, diagnostics);
+  assert.equal(detail.diagnostics.attention.leadingFindingTitle, "Slow tool operation");
+  assert.equal("transcript" in (detail as unknown as Record<string, unknown>), false);
 });
 
 test("transcript parser rejects unknown kinds and page sizes", () => {

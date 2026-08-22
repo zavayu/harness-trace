@@ -3,9 +3,10 @@ import type { DetectorCoverage, DiagnosticFinding, DiagnosticReport } from "../.
 import type { TraceSession } from "../../shared/trace.js";
 import type { Detector } from "./contracts.js";
 import { repeatedFailureDetector } from "./detectors/repeated-failure.js";
+import { slowOperationDetector } from "./detectors/slow-operation.js";
 import { scoreFindings, sortFindings } from "./score.js";
 
-export const INITIAL_DETECTORS: readonly Detector[] = [repeatedFailureDetector];
+export const INITIAL_DETECTORS: readonly Detector[] = [repeatedFailureDetector, slowOperationDetector];
 
 export function detectorManifest(detectors: readonly Detector[] = INITIAL_DETECTORS): string {
   return detectors.map(({ id, version }) => `${id}@${version}`).join(",");

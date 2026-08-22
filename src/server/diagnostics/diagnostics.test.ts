@@ -8,6 +8,7 @@ import { canonicalizeToolInput, fingerprint } from "./helpers.js";
 import { runDiagnostics } from "./registry.js";
 import { scoreFindings, sortFindings } from "./score.js";
 import { repeatedFailureDetector } from "./detectors/repeated-failure.js";
+import { slowOperationDetector } from "./detectors/slow-operation.js";
 
 const source = { sourcePath: "/trace/session.jsonl", startRow: 1, endRow: 1 };
 
@@ -39,6 +40,20 @@ function failureSession(tools: Array<{ input?: string; output?: string | null; s
       })),
     }],
   }];
+  return trace;
+}
+
+function slowSession(durationMs: number | null, status: "ok" | "error" | "missing" = "ok", state: "complete" | "aborted" | "running" = "complete"): TraceSession {
+  const trace = failureSession([{ status }]);
+  const turn = trace.turns[0]!;
+  const tool = turn.inferences[0]!.tools[0]!;
+  trace.state = state;
+  trace.endMs = state === "running" ? null : 120_000;
+  turn.state = state;
+  turn.endMs = state === "running" ? null : 120_000;
+  tool.startMs = durationMs === null ? null : 0;
+  tool.endMs = status === "missing" ? null : durationMs;
+  tool.durationMs = status === "missing" ? null : durationMs;
   return trace;
 }
 
@@ -104,4 +119,25 @@ test("repeated failure detector labels changed inputs without calling them ident
 test("repeated failure detector uses low confidence only when an error result is absent", () => {
   const missingResult = repeatedFailureDetector.run(failureSession([{ output: null }, { output: null }, { output: null }])).findings[0]!;
   assert.equal(missingResult.confidence, "low");
+});
+
+test("slow operation detector calibrates its duration thresholds", () => {
+  assert.equal(slowOperationDetector.run(slowSession(29_999)).findings.length, 0);
+  const warning = slowOperationDetector.run(slowSession(30_000)).findings[0]!;
+  assert.equal(warning.severity, "warning");
+  assert.equal(warning.title, "Slow tool operation");
+  assert.equal(slowOperationDetector.run(slowSession(120_000)).findings[0]!.severity, "critical");
+});
+
+test("slow operation detector waits for a completed boundary before calling a missing result incomplete", () => {
+  assert.equal(slowOperationDetector.run(slowSession(1, "missing", "running")).findings.length, 0);
+  const completed = slowOperationDetector.run(slowSession(1, "missing", "complete"));
+  assert.equal(completed.findings[0]!.title, "Incomplete tool operation");
+  assert.equal(completed.findings[0]!.severity, "critical");
+});
+
+test("slow operation detector reports limited coverage for spans without timestamps", () => {
+  const result = slowOperationDetector.run(slowSession(null));
+  assert.equal(result.coverage.status, "limited");
+  assert.match(result.coverage.explanation ?? "", /1 span lacked a measurable boundary/);
 });
