@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import type { DiagnosticPageResponse, DiagnosticSeverity, DiagnosticSort } from "../../shared/diagnostics";
 import type { SessionDetail, SessionResponse, SessionSummary, SessionsResponse, TranscriptEntryKind, TranscriptPageResponse } from "../../shared/trace";
 
 interface SessionsState {
@@ -190,5 +191,52 @@ export function useTranscript(sessionId: string | null, sessionVersion: string |
     toggleFailedTools,
     setPageSize: changePageSize,
     focusTurn,
+  };
+}
+
+export function useDiagnostics(sessionId: string | null, reportVersion: string | null) {
+  const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [severities, setSeverities] = useState<Set<DiagnosticSeverity>>(() => new Set());
+  const [sort, setSort] = useState<DiagnosticSort>("priority");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<(typeof PAGE_SIZES)[number]>(25);
+  const [state, setState] = useState<{ data: DiagnosticPageResponse | null; loading: boolean; error: string | null }>({ data: null, loading: false, error: null });
+  const severityKey = useMemo(() => [...severities].sort().join(","), [severities]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQuery(query), 150);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
+  useEffect(() => {
+    setQuery(""); setDebouncedQuery(""); setSeverities(new Set()); setSort("priority"); setPage(1); setPageSize(25);
+    setState({ data: null, loading: false, error: null });
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (!sessionId || !reportVersion) return;
+    const controller = new AbortController();
+    setState((previous) => ({ ...previous, loading: true, error: null }));
+    const params = new URLSearchParams({ id: sessionId, query: debouncedQuery, severities: severityKey, sort, page: String(page), pageSize: String(pageSize) });
+    void (async () => {
+      try {
+        const response = await fetch(`/api/diagnostics?${params.toString()}`, { signal: controller.signal });
+        if (!response.ok) throw new Error(`Diagnostics request failed (${response.status}).`);
+        setState({ data: await response.json() as DiagnosticPageResponse, loading: false, error: null });
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        setState((previous) => ({ ...previous, loading: false, error: error instanceof Error ? error.message : "Unable to load diagnostics." }));
+      }
+    })();
+    return () => controller.abort();
+  }, [debouncedQuery, page, pageSize, reportVersion, sessionId, severityKey, sort]);
+
+  return {
+    ...state, query, severities, sort, page, pageSize, setPage,
+    setQuery: (value: string) => { setQuery(value); setPage(1); },
+    toggleSeverity: (severity: DiagnosticSeverity) => { setSeverities((current) => { const next = new Set(current); next.has(severity) ? next.delete(severity) : next.add(severity); return next; }); setPage(1); },
+    setSort: (value: DiagnosticSort) => { setSort(value); setPage(1); },
+    setPageSize: (value: number) => { if (PAGE_SIZES.includes(value as (typeof PAGE_SIZES)[number])) { setPageSize(value as (typeof PAGE_SIZES)[number]); setPage(1); } },
   };
 }

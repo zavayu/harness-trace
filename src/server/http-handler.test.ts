@@ -3,7 +3,7 @@ import test from "node:test";
 
 import type { TraceSession } from "../shared/trace.js";
 import { emptyDiagnosticReport } from "../shared/diagnostics.js";
-import { parseTranscriptQuery, toSessionDetail } from "./http-handler.js";
+import { parseDiagnosticQuery, parseTranscriptQuery, toSessionDetail } from "./http-handler.js";
 
 function session(): TraceSession {
   return {
@@ -56,14 +56,22 @@ test("session detail excludes transcript, turns, and raw records", () => {
   assert.deepEqual(detail.toolUsage, [{ name: "exec", count: 1 }]);
 });
 
-test("session detail receives the full diagnostic report without trace payloads", () => {
+test("session detail receives only the diagnostic summary without trace payloads", () => {
   const diagnostics = emptyDiagnosticReport("session-1");
+  diagnostics.findings.push({ id: "finding-1", detectorId: "example", detectorVersion: 1, severity: "warning", confidence: "high", title: "Slow tool operation", explanation: "Example", observed: { value: 1, unit: "ms" }, threshold: { operator: ">=", value: 1, unit: "ms" }, remediation: "Inspect it.", evidence: [] });
   diagnostics.attention = { score: 4, level: "watch", findingCount: 1, highestSeverity: "warning", leadingFindingTitle: "Slow tool operation" };
   const detail = toSessionDetail(session(), "version-1", diagnostics);
 
-  assert.strictEqual(detail.diagnostics, diagnostics);
+  assert.equal("findings" in detail.diagnostics, false);
+  assert.equal(detail.diagnostics.findingCounts.warning, 1);
   assert.equal(detail.diagnostics.attention.leadingFindingTitle, "Slow tool operation");
   assert.equal("transcript" in (detail as unknown as Record<string, unknown>), false);
+});
+
+test("diagnostic parser accepts search, severity filters, paging, and sorting", () => {
+  const result = parseDiagnosticQuery(new URL("http://local/api/diagnostics?query=timeout&severities=critical,warning&page=2&pageSize=50&sort=detector"));
+  assert.deepEqual(result, { query: "timeout", severities: ["critical", "warning"], page: 2, pageSize: 50, sort: "detector" });
+  assert.deepEqual(parseDiagnosticQuery(new URL("http://local/api/diagnostics?severities=bad")), { error: "Unknown diagnostic severity." });
 });
 
 test("transcript parser rejects unknown kinds and page sizes", () => {

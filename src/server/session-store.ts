@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 
-import type { AttentionSummary, DiagnosticReport } from "../shared/diagnostics.js";
+import type { AttentionSummary, DiagnosticFinding, DiagnosticQuery, DiagnosticReport } from "../shared/diagnostics.js";
 import type { CodexSessionFile, ReadResult, SessionMetrics, SessionSummary, SessionsResponse, TokenUsage, TraceSession, TranscriptPageResponse, TranscriptQuery } from "../shared/trace.js";
 import { discoverSessions, resolveSessionsRoot } from "./codex/discover.js";
 import { normalizeSession, toSessionSummary } from "./codex/normalize.js";
@@ -169,6 +169,32 @@ export class SessionStore {
     const session = this.conversations.get(sessionId);
     const sessionVersion = this.getVersion(sessionId);
     return session && sessionVersion ? { ...queryTranscript(session, query), sessionVersion } : undefined;
+  }
+
+  diagnosticPage(sessionId: string, query: DiagnosticQuery) {
+    const report = this.diagnostics(sessionId);
+    if (!report) return undefined;
+    const search = query.query.trim().toLowerCase();
+    const severityRank = (severity: DiagnosticFinding["severity"]) => severity === "critical" ? 3 : severity === "warning" ? 2 : 1;
+    const filtered = report.findings
+      .filter((finding) => query.severities.length === 0 || query.severities.includes(finding.severity))
+      .filter((finding) => !search || [finding.title, finding.detectorId, finding.explanation, finding.remediation, ...finding.evidence.map((evidence) => evidence.summary)].join(" ").toLowerCase().includes(search));
+    const findings = [...filtered].sort((left, right) => {
+      if (query.sort === "severity") return severityRank(right.severity) - severityRank(left.severity) || left.title.localeCompare(right.title) || left.id.localeCompare(right.id);
+      if (query.sort === "detector") return left.detectorId.localeCompare(right.detectorId) || left.title.localeCompare(right.title) || left.id.localeCompare(right.id);
+      return 0;
+    });
+    const pageCount = Math.max(1, Math.ceil(findings.length / query.pageSize));
+    const page = Math.min(query.page, pageCount);
+    return {
+      sessionId,
+      reportVersion: report.reportVersion,
+      page,
+      pageSize: query.pageSize,
+      pageCount,
+      totalFindings: findings.length,
+      findings: findings.slice((page - 1) * query.pageSize, page * query.pageSize),
+    };
   }
 
   evidence(sessionId: string, sourcePath: string, startRow: number, endRow: number) {

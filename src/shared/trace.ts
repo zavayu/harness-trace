@@ -1,4 +1,4 @@
-import type { AttentionSummary, DiagnosticReport } from "./diagnostics.js";
+import type { AttentionSummary, DiagnosticSummaryReport } from "./diagnostics.js";
 
 export type SessionState = "complete" | "aborted" | "running";
 export type SupportStatus = "supported" | "unknown";
@@ -149,7 +149,7 @@ export interface SessionDetail extends Omit<TraceSession, "turns" | "transcript"
   turnCount: number;
   contextSeries: ContextPoint[];
   toolUsage: ToolUsageSummary[];
-  diagnostics: DiagnosticReport;
+  diagnostics: DiagnosticSummaryReport;
 }
 
 export interface TranscriptQuery {

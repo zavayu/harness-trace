@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { SessionDetail as SessionDetailData } from "../../shared/trace";
 
 import { RawInspector } from "./RawInspector";
+import { Diagnostics } from "./Diagnostics";
 import { FindingsPanel } from "./FindingsPanel";
 import { Transcript } from "./Transcript";
 import type { EvidenceFocus } from "./Transcript";
@@ -70,6 +71,7 @@ function ToolChart({ session }: { session: SessionDetailData }) {
 export function SessionDetail({ session, refreshing = false }: { session: SessionDetailData; refreshing?: boolean }) {
   const [selection, setSelection] = useState<SourceSelection | null>(null);
   const [focus, setFocus] = useState<EvidenceFocus | null>(null);
+  const [activeView, setActiveView] = useState<"transcript" | "diagnostics">("transcript");
   const { tokens } = session.metrics;
   const cacheRate = session.metrics.cacheHitRate === null ? "—" : `${(session.metrics.cacheHitRate * 100).toFixed(1)}%`;
   const contextNote = session.metrics.contextWindowTokens === null ? "recovered peak" : `${((session.metrics.peakContextTokens ?? 0) / session.metrics.contextWindowTokens * 100).toFixed(1)}% of window`;
@@ -86,9 +88,9 @@ export function SessionDetail({ session, refreshing = false }: { session: Sessio
       <Metric label="TOOL CALLS" value={String(session.metrics.toolCount)} note={`${session.warnings.length} parse warnings`} />
       <Metric label="DURATION" value={duration(session.metrics.durationMs)} note={session.state} />
     </section>
-    <FindingsPanel report={session.diagnostics} onFocusEvidence={(evidence) => { setFocus({ turnId: evidence.turnId, entityId: evidence.toolSpanId ?? evidence.inferenceId ?? evidence.id, inferenceId: evidence.kind === "inference" ? evidence.inferenceId : null }); setSelection({ entityId: evidence.id, source: evidence.source }); }} />
+    <FindingsPanel report={session.diagnostics} />
     <section className="chart-grid"><ContextChart session={session} focusInferenceId={focus?.inferenceId ?? null} /><ToolChart session={session} /></section>
-    <section className="transcript-panel"><header className="transcript-heading"><div><span className="eyebrow">SESSION TRANSCRIPT</span><h2>What happened</h2></div><p>Search, filter, and page through the session. Expand any row for complete recorded content.</p></header><Transcript sessionId={session.id} sessionVersion={session.sessionVersion} onInspect={setSelection} focus={focus} /></section>
+    <section className="transcript-panel"><header className="transcript-heading"><div><span className="eyebrow">SESSION INVESTIGATION</span><h2>{activeView === "transcript" ? "What happened" : "Diagnostics"}</h2></div><p>{activeView === "transcript" ? "Search, filter, and page through the session. Expand any row for complete recorded content." : "Search, sort, and page through deterministic findings. Expand one to inspect its evidence and remediation."}</p></header><div className="investigation-tabs" role="tablist" aria-label="Session investigation views"><button role="tab" aria-selected={activeView === "transcript"} className={activeView === "transcript" ? "is-active" : ""} onClick={() => setActiveView("transcript")}>Transcript</button><button role="tab" aria-selected={activeView === "diagnostics"} className={activeView === "diagnostics" ? "is-active" : ""} onClick={() => setActiveView("diagnostics")}>Diagnostics <span>{session.diagnostics.attention.findingCount.toLocaleString()}</span></button></div>{activeView === "transcript" ? <Transcript sessionId={session.id} sessionVersion={session.sessionVersion} onInspect={setSelection} focus={focus} /> : <Diagnostics sessionId={session.id} reportVersion={session.diagnostics.reportVersion} onFocusEvidence={(evidence) => { setFocus({ turnId: evidence.turnId, entityId: evidence.toolSpanId ?? evidence.inferenceId ?? evidence.id, inferenceId: evidence.kind === "inference" ? evidence.inferenceId : null }); setSelection({ entityId: evidence.id, source: evidence.source }); setActiveView("transcript"); }} />}</section>
     <RawInspector sessionId={session.id} selection={selection} onClose={() => setSelection(null)} />
   </main>;
 }

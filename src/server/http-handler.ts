@@ -2,8 +2,8 @@ import { readFile, stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, relative, resolve, sep } from "node:path";
 
-import { emptyDiagnosticReport } from "../shared/diagnostics.js";
-import type { DiagnosticReport } from "../shared/diagnostics.js";
+import { emptyDiagnosticReport, summarizeDiagnosticReport } from "../shared/diagnostics.js";
+import type { DiagnosticQuery, DiagnosticReport, DiagnosticSeverity, DiagnosticSort } from "../shared/diagnostics.js";
 import type { SessionDetail, TranscriptEntryKind, TranscriptQuery, TraceSession } from "../shared/trace.js";
 import type { SessionStore } from "./session-store.js";
 
@@ -22,6 +22,8 @@ function json(response: ServerResponse, status: number, payload: unknown): void 
 
 const TRANSCRIPT_KINDS: TranscriptEntryKind[] = ["operator", "model", "thinking", "tool", "final"];
 const TRANSCRIPT_PAGE_SIZES = [10, 25, 50, 100] as const;
+const DIAGNOSTIC_SEVERITIES: DiagnosticSeverity[] = ["information", "warning", "critical"];
+const DIAGNOSTIC_SORTS: DiagnosticSort[] = ["priority", "severity", "detector"];
 
 export function toSessionDetail(session: TraceSession, sessionVersion: string, diagnostics: DiagnosticReport = emptyDiagnosticReport(session.id)): SessionDetail {
   const toolCounts = new Map<string, number>();
@@ -50,8 +52,21 @@ export function toSessionDetail(session: TraceSession, sessionVersion: string, d
     toolUsage: [...toolCounts.entries()]
       .map(([name, count]) => ({ name, count }))
       .sort((left, right) => right.count - left.count || left.name.localeCompare(right.name)),
-    diagnostics,
+    diagnostics: summarizeDiagnosticReport(diagnostics),
   };
+}
+
+export function parseDiagnosticQuery(url: URL): DiagnosticQuery | { error: string } {
+  const severitiesValue = url.searchParams.get("severities") ?? "";
+  const severities = severitiesValue === "" ? [] : severitiesValue.split(",");
+  if (severities.some((severity) => !DIAGNOSTIC_SEVERITIES.includes(severity as DiagnosticSeverity))) return { error: "Unknown diagnostic severity." };
+  const pageValue = url.searchParams.get("page") ?? "1";
+  if (!/^[1-9]\d*$/.test(pageValue)) return { error: "page must be a positive integer." };
+  const pageSizeValue = Number.parseInt(url.searchParams.get("pageSize") ?? "25", 10);
+  if (!TRANSCRIPT_PAGE_SIZES.includes(pageSizeValue as typeof TRANSCRIPT_PAGE_SIZES[number])) return { error: "pageSize must be 10, 25, 50, or 100." };
+  const sort = url.searchParams.get("sort") ?? "priority";
+  if (!DIAGNOSTIC_SORTS.includes(sort as DiagnosticSort)) return { error: "Unknown diagnostic sort." };
+  return { query: url.searchParams.get("query") ?? "", severities: severities as DiagnosticSeverity[], page: Number.parseInt(pageValue, 10), pageSize: pageSizeValue as DiagnosticQuery["pageSize"], sort: sort as DiagnosticSort };
 }
 
 export function parseTranscriptQuery(url: URL): TranscriptQuery | { error: string } {
@@ -153,6 +168,23 @@ export function createRequestHandler(store: SessionStore, staticRoot?: string) {
       } else {
         json(response, 200, transcript);
       }
+      return;
+    }
+    if (url.pathname === "/api/diagnostics") {
+      await store.refresh();
+      const id = url.searchParams.get("id");
+      if (!id) {
+        json(response, 400, { error: "A session id is required." });
+        return;
+      }
+      const query = parseDiagnosticQuery(url);
+      if ("error" in query) {
+        json(response, 400, query);
+        return;
+      }
+      const diagnostics = store.diagnosticPage(id, query);
+      if (!diagnostics) json(response, 404, { error: "Session not found" });
+      else json(response, 200, diagnostics);
       return;
     }
     if (url.pathname === "/api/evidence") {
