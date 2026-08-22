@@ -99,6 +99,7 @@ export function useTranscript(sessionId: string | null, sessionVersion: string |
   const [failedToolsOnly, setFailedToolsOnly] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<(typeof PAGE_SIZES)[number]>(25);
+  const [focusTurnId, setFocusTurnId] = useState<string | null>(null);
   const [state, setState] = useState<TranscriptState>({ data: null, loading: false, error: null });
   const kindsKey = useMemo(() => [...kinds].sort().join(","), [kinds]);
 
@@ -114,6 +115,7 @@ export function useTranscript(sessionId: string | null, sessionVersion: string |
     setFailedToolsOnly(false);
     setPage(1);
     setPageSize(25);
+    setFocusTurnId(null);
     setState({ data: null, loading: false, error: null });
   }, [sessionId]);
 
@@ -129,6 +131,7 @@ export function useTranscript(sessionId: string | null, sessionVersion: string |
       page: String(page),
       pageSize: String(pageSize),
     });
+    if (focusTurnId) search.set("focusTurnId", focusTurnId);
     void (async () => {
       try {
         const response = await fetch(`/api/transcript?${search.toString()}`, { signal: controller.signal });
@@ -142,7 +145,7 @@ export function useTranscript(sessionId: string | null, sessionVersion: string |
       }
     })();
     return () => controller.abort();
-  }, [debouncedQuery, failedToolsOnly, kindsKey, page, pageSize, sessionId, sessionVersion]);
+  }, [debouncedQuery, failedToolsOnly, focusTurnId, kindsKey, page, pageSize, sessionId, sessionVersion]);
 
   const toggleKind = useCallback((kind: TranscriptEntryKind) => {
     setKinds((current) => {
@@ -165,6 +168,14 @@ export function useTranscript(sessionId: string | null, sessionVersion: string |
     setPageSize(value as (typeof PAGE_SIZES)[number]);
     setPage(1);
   }, []);
+  const focusTurn = useCallback((turnId: string | null) => {
+    setQuery("");
+    setDebouncedQuery("");
+    setKinds(new Set());
+    setFailedToolsOnly(false);
+    setPage(1);
+    setFocusTurnId(turnId);
+  }, []);
 
   return {
     ...state,
@@ -178,5 +189,6 @@ export function useTranscript(sessionId: string | null, sessionVersion: string |
     toggleKind,
     toggleFailedTools,
     setPageSize: changePageSize,
+    focusTurn,
   };
 }

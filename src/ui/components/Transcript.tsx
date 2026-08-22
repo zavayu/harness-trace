@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 
 import type { SourceRange, TranscriptEntry, TranscriptEntryKind, TranscriptTurn } from "../../shared/trace";
@@ -10,6 +10,13 @@ interface TranscriptProps {
   sessionId: string;
   sessionVersion: string;
   onInspect: (selection: SourceSelection) => void;
+  focus: EvidenceFocus | null;
+}
+
+export interface EvidenceFocus {
+  turnId: string | null;
+  entityId: string;
+  inferenceId: string | null;
 }
 
 const ENTRY_TYPES: Array<{ kind: TranscriptEntryKind; label: string }> = [
@@ -60,8 +67,8 @@ function MarkdownMessage({ content, entityId, source, onInspect }: { content: st
   </div>;
 }
 
-function TranscriptRow({ entry, onInspect }: { entry: TranscriptEntry; onInspect: TranscriptProps["onInspect"] }) {
-  return <details className={`transcript-entry is-${entry.kind}`}>
+function TranscriptRow({ entry, turnId, onInspect }: { entry: TranscriptEntry; turnId: string; onInspect: TranscriptProps["onInspect"] }) {
+  return <details className={`transcript-entry is-${entry.kind}`} data-entity-id={entry.id} data-turn-id={turnId}>
     <summary>
       <span className="transcript-index">{String(entry.source.startRow + 1).padStart(2, "0")}</span>
       <span className="transcript-kind" title={entry.kind === "model" ? entry.model ?? "Model unavailable in source trace" : undefined}><RoleIcon kind={entry.kind} />{roleLabel(entry)}</span>
@@ -89,24 +96,25 @@ function TurnGroupRow({ group, onInspect }: { group: TranscriptTurn; onInspect: 
   const workEntries = group.entries.filter((entry) => entry.kind !== "operator" && entry.id !== group.final?.id);
   const promptText = group.operator?.content ?? (group.prompt || "No operator prompt was recorded for this turn.");
   const finalText = group.final?.content ?? group.final?.preview ?? "No final Codex response was recorded for this turn.";
-  return <section className="transcript-turn">
-    {group.operator && <details className="turn-message turn-user">
+  return <section className="transcript-turn" data-turn-id={group.id}>
+    {group.operator && <details className="turn-message turn-user" data-entity-id={group.operator.id}>
       <summary><span className="turn-phase-icon"><RoleIcon kind="operator" /></span><span className="turn-phase-label">USER</span><em>{group.operator.preview ?? promptText}</em></summary>
       <MarkdownMessage content={promptText} entityId={group.operator.id} source={group.operator.source} onInspect={onInspect} />
     </details>}
     {workEntries.length > 0 && <details className="turn-work">
       <summary><span className="turn-phase-icon"><RoleIcon kind="thinking" /></span><span className="turn-phase-label">INNER WORK</span><span className="turn-work-metrics">{group.model && `${group.model} · `}{workEntries.length} events · {compactTokens(group.tokens.input + group.tokens.cachedInput)} in · {compactTokens(group.tokens.output)} out · {group.toolCount} tools{group.errorCount > 0 ? ` · ${group.errorCount} failed` : ""}{group.durationMs === null ? "" : ` · ${duration(group.durationMs)}`}</span></summary>
-      <div className="turn-entry-list">{workEntries.map((entry) => <TranscriptRow entry={entry} key={entry.id} onInspect={onInspect} />)}</div>
+      <div className="turn-entry-list">{workEntries.map((entry) => <TranscriptRow entry={entry} turnId={group.id} key={entry.id} onInspect={onInspect} />)}</div>
     </details>}
-    {group.final && <details className="turn-final">
+    {group.final && <details className="turn-final" data-entity-id={group.final.id}>
       <summary><span className="turn-phase-icon"><RoleIcon kind="model" /></span><span className="turn-phase-label">CODEX</span><em>{group.final.preview ?? finalText}</em></summary>
       <MarkdownMessage content={finalText} entityId={group.final.id} source={group.final.source} onInspect={onInspect} />
     </details>}
   </section>;
 }
 
-export function Transcript({ sessionId, sessionVersion, onInspect }: TranscriptProps) {
+export function Transcript({ sessionId, sessionVersion, onInspect, focus }: TranscriptProps) {
   const transcript = useTranscript(sessionId, sessionVersion);
+  const transcriptRef = useRef<HTMLDivElement>(null);
   const [pageInput, setPageInput] = useState("1");
   const pageCount = transcript.data?.pageCount ?? 1;
   const activePage = transcript.data?.page ?? transcript.page;
@@ -114,6 +122,26 @@ export function Transcript({ sessionId, sessionVersion, onInspect }: TranscriptP
   useEffect(() => {
     setPageInput(String(activePage));
   }, [activePage]);
+
+  useEffect(() => {
+    if (!focus) return;
+    transcript.focusTurn(focus.turnId);
+  }, [focus?.entityId, focus?.turnId]);
+
+  useEffect(() => {
+    if (!focus || !transcript.data) return;
+    const root = transcriptRef.current;
+    if (!root) return;
+    const target = root.querySelector<HTMLElement>(`[data-entity-id="${focus.entityId}"]`) ?? root.querySelector<HTMLElement>(`[data-turn-id="${focus.turnId ?? ""}"]`);
+    if (!target) return;
+    const work = target.closest<HTMLElement>(".turn-work");
+    if (work instanceof HTMLDetailsElement) work.open = true;
+    if (target instanceof HTMLDetailsElement) target.open = true;
+    target.classList.add("is-evidence-focus");
+    target.scrollIntoView({ block: "center", behavior: "smooth" });
+    const timer = window.setTimeout(() => target.classList.remove("is-evidence-focus"), 1_800);
+    return () => window.clearTimeout(timer);
+  }, [focus, transcript.data]);
 
   const goToPage = () => {
     const requested = Number.parseInt(pageInput, 10);
@@ -132,7 +160,7 @@ export function Transcript({ sessionId, sessionVersion, onInspect }: TranscriptP
     </div>
     <div className="transcript-results"><span>{transcript.data ? `${transcript.data.totalTurns.toLocaleString()} matching turns · ${transcript.data.totalEntries.toLocaleString()} matching entries` : "Loading transcript…"}</span><label>Turns <select value={transcript.pageSize} onChange={(event) => transcript.setPageSize(Number(event.target.value))}>{PAGE_SIZES.map((size) => <option key={size} value={size}>{size}</option>)}</select></label></div>
     {transcript.error && <div className="transcript-empty" role="alert">{transcript.error}</div>}
-    {transcript.data && transcript.data.turns.length > 0 ? <div className="transcript-list">{transcript.data.turns.map((group) => <TurnGroupRow group={group} key={group.id} onInspect={onInspect} />)}</div> : !transcript.loading && !transcript.error && <div className="transcript-empty">No transcript turns match the current search and filters.</div>}
+    {transcript.data && transcript.data.turns.length > 0 ? <div className="transcript-list" ref={transcriptRef}>{transcript.data.turns.map((group) => <TurnGroupRow group={group} key={group.id} onInspect={onInspect} />)}</div> : !transcript.loading && !transcript.error && <div className="transcript-empty">No transcript turns match the current search and filters.</div>}
     <nav className="transcript-pagination" aria-label="Transcript pages"><button disabled={activePage === 1} onClick={() => transcript.setPage(Math.max(1, activePage - 1))}>Previous</button><label>Page <input type="number" min="1" max={pageCount} value={pageInput} onChange={(event) => setPageInput(event.target.value)} onBlur={goToPage} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); goToPage(); } }} aria-label="Go to transcript page" /> of {pageCount}</label><button disabled={activePage === pageCount} onClick={() => transcript.setPage(Math.min(pageCount, activePage + 1))}>Next</button></nav>
   </>;
 }

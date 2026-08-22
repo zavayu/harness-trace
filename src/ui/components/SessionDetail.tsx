@@ -1,10 +1,11 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { SessionDetail as SessionDetailData } from "../../shared/trace";
 
 import { RawInspector } from "./RawInspector";
 import { FindingsPanel } from "./FindingsPanel";
 import { Transcript } from "./Transcript";
+import type { EvidenceFocus } from "./Transcript";
 import type { SourceSelection } from "./TraceTree";
 
 function duration(value: number | null): string {
@@ -23,7 +24,7 @@ function Metric({ label, value, note }: { label: string; value: string; note?: s
   return <div className="dashboard-metric"><span>{label}</span><strong>{value}</strong>{note && <small>{note}</small>}</div>;
 }
 
-function ContextChart({ session }: { session: SessionDetailData }) {
+function ContextChart({ session, focusInferenceId }: { session: SessionDetailData; focusInferenceId: string | null }) {
   const [mode, setMode] = useState<"tokens" | "percent">("tokens");
   const [activeBar, setActiveBar] = useState<{ index: number; value: number; percent: number; x: number } | null>(null);
   const plotRef = useRef<HTMLDivElement>(null);
@@ -31,6 +32,11 @@ function ContextChart({ session }: { session: SessionDetailData }) {
   const maximum = Math.max(...values.map((point) => point.tokens), 1);
   const scale = session.metrics.contextWindowTokens ?? maximum;
   const peak = session.metrics.peakContextTokens ?? 0;
+  useEffect(() => {
+    if (!focusInferenceId) return;
+    const target = plotRef.current?.querySelector<HTMLElement>(`[data-entity-id="${focusInferenceId}"]`);
+    target?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [focusInferenceId]);
   return <section className="chart-card context-chart">
     <header><span>CONTEXT WINDOW OVER TIME</span><div className="chart-actions"><small>{session.metrics.inferenceCount} inferences</small><button className="chart-toggle" onClick={() => setMode((current) => current === "tokens" ? "percent" : "tokens")}>{mode === "tokens" ? "Show %" : "Show tokens"}</button></div></header>
     <div className="context-plot" ref={plotRef}>
@@ -48,7 +54,7 @@ function ContextChart({ session }: { session: SessionDetailData }) {
           const x = plot ? Math.min(Math.max(center, 88), plot.width - 88) : center;
           setActiveBar({ index, value, percent, x });
         };
-        return <button className={`context-bar ${value > scale ? "is-over-window" : ""}`} key={index} aria-label={`Inference ${index + 1}: ${exact}`} onMouseEnter={(event) => activate(event.currentTarget)} onFocus={(event) => activate(event.currentTarget)} onBlur={() => setActiveBar(null)} style={{ height: `${height}%` }} />;
+        return <button data-entity-id={point.inferenceId} className={`context-bar ${value > scale ? "is-over-window" : ""} ${focusInferenceId === point.inferenceId ? "is-evidence-focus" : ""}`} key={point.inferenceId} aria-label={`Inference ${index + 1}: ${exact}`} onMouseEnter={(event) => activate(event.currentTarget)} onFocus={(event) => activate(event.currentTarget)} onBlur={() => setActiveBar(null)} style={{ height: `${height}%` }} />;
       })}</div>{activeBar && <div className="context-tooltip" role="status" style={{ left: `${activeBar.x}px` }}><strong>Inference {activeBar.index + 1}</strong><span>{compact(activeBar.value)} tokens</span><small>{activeBar.percent.toFixed(1)}% of window</small></div>}
     </div>
     <footer className="chart-footnote"><span>Peak {compact(peak)} / {compact(scale)} tokens</span>{peak > scale && <strong>Peak exceeds recorded window</strong>}</footer>
@@ -63,6 +69,7 @@ function ToolChart({ session }: { session: SessionDetailData }) {
 
 export function SessionDetail({ session, refreshing = false }: { session: SessionDetailData; refreshing?: boolean }) {
   const [selection, setSelection] = useState<SourceSelection | null>(null);
+  const [focus, setFocus] = useState<EvidenceFocus | null>(null);
   const { tokens } = session.metrics;
   const cacheRate = session.metrics.cacheHitRate === null ? "—" : `${(session.metrics.cacheHitRate * 100).toFixed(1)}%`;
   const contextNote = session.metrics.contextWindowTokens === null ? "recovered peak" : `${((session.metrics.peakContextTokens ?? 0) / session.metrics.contextWindowTokens * 100).toFixed(1)}% of window`;
@@ -79,9 +86,9 @@ export function SessionDetail({ session, refreshing = false }: { session: Sessio
       <Metric label="TOOL CALLS" value={String(session.metrics.toolCount)} note={`${session.warnings.length} parse warnings`} />
       <Metric label="DURATION" value={duration(session.metrics.durationMs)} note={session.state} />
     </section>
-    <FindingsPanel report={session.diagnostics} onFocusEvidence={(evidence) => setSelection({ entityId: evidence.id, source: evidence.source })} />
-    <section className="chart-grid"><ContextChart session={session} /><ToolChart session={session} /></section>
-    <section className="transcript-panel"><header className="transcript-heading"><div><span className="eyebrow">SESSION TRANSCRIPT</span><h2>What happened</h2></div><p>Search, filter, and page through the session. Expand any row for complete recorded content.</p></header><Transcript sessionId={session.id} sessionVersion={session.sessionVersion} onInspect={setSelection} /></section>
+    <FindingsPanel report={session.diagnostics} onFocusEvidence={(evidence) => { setFocus({ turnId: evidence.turnId, entityId: evidence.toolSpanId ?? evidence.inferenceId ?? evidence.id, inferenceId: evidence.kind === "inference" ? evidence.inferenceId : null }); setSelection({ entityId: evidence.id, source: evidence.source }); }} />
+    <section className="chart-grid"><ContextChart session={session} focusInferenceId={focus?.inferenceId ?? null} /><ToolChart session={session} /></section>
+    <section className="transcript-panel"><header className="transcript-heading"><div><span className="eyebrow">SESSION TRANSCRIPT</span><h2>What happened</h2></div><p>Search, filter, and page through the session. Expand any row for complete recorded content.</p></header><Transcript sessionId={session.id} sessionVersion={session.sessionVersion} onInspect={setSelection} focus={focus} /></section>
     <RawInspector sessionId={session.id} selection={selection} onClose={() => setSelection(null)} />
   </main>;
 }
