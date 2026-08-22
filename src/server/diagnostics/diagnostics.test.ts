@@ -4,13 +4,15 @@ import test from "node:test";
 import type { DiagnosticFinding } from "../../shared/diagnostics.js";
 import type { TraceSession } from "../../shared/trace.js";
 import type { Detector } from "./contracts.js";
-import { canonicalizeToolInput, fingerprint } from "./helpers.js";
+import { canonicalizeToolInput, classifyTool, fingerprint } from "./helpers.js";
 import { runDiagnostics } from "./registry.js";
 import { scoreFindings, sortFindings } from "./score.js";
 import { repeatedFailureDetector } from "./detectors/repeated-failure.js";
 import { slowOperationDetector } from "./detectors/slow-operation.js";
 import { largeOutputDetector } from "./detectors/large-output.js";
 import { contextPressureDetector } from "./detectors/context-pressure.js";
+import { repeatedWaitDetector } from "./detectors/repeated-wait.js";
+import { unchangedReadDetector } from "./detectors/unchanged-read.js";
 
 const source = { sourcePath: "/trace/session.jsonl", startRow: 1, endRow: 1 };
 
@@ -69,6 +71,15 @@ function contextSession(windowTokens: number | null, inputs: number[]): TraceSes
       id: `inference-${index + 1}`, ordinal: index + 1, model: "gpt-5", kind: "message" as const, summary: "", tokens: { input, cachedInput: 0, output: 0 }, startMs: index, endMs: index + 1, durationMs: 1, tools: [], source: { ...source, startRow: index + 1, endRow: index + 1 },
     })),
   }];
+  return trace;
+}
+
+function toolSequence(name: string, values: Array<{ input?: string; output?: string | null; name?: string }>): TraceSession {
+  const trace = failureSession(values.map((value) => ({ input: value.input ?? "target", output: value.output === undefined ? "same" : value.output, name: value.name ?? name })));
+  trace.turns[0]!.inferences[0]!.tools.forEach((tool, index) => {
+    tool.status = "ok";
+    tool.name = values[index]?.name ?? name;
+  });
   return trace;
 }
 
@@ -177,4 +188,42 @@ test("context pressure uses recorded window utilization and exact inference evid
   assert.deepEqual(warning.findings[0]!.evidence.map((item) => [item.inferenceId, item.inferenceOrdinal]), [["inference-2", 2], ["inference-1", 1]]);
   assert.equal(contextPressureDetector.run(contextSession(100, [90])).findings[0]!.severity, "critical");
   assert.equal(contextPressureDetector.run(contextSession(null, [90])).coverage.status, "unavailable");
+});
+
+test("tool classification is narrow and avoids substring false positives", () => {
+  const probe = failureSession([{}]).turns[0]!.inferences[0]!.tools[0]!;
+  probe.name = "exec";
+  probe.input = '{"cmd":"Start-Sleep 1"}';
+  assert.equal(classifyTool(probe), "wait");
+  probe.input = '{"cmd":"Get-Content README.md"}';
+  assert.equal(classifyTool(probe), "read");
+  probe.input = '{"cmd":"echo wait"}';
+  assert.equal(classifyTool(probe), "other");
+  probe.input = '{"cmd":"rg wait"}';
+  assert.equal(classifyTool(probe), "other");
+});
+
+test("repeated wait detector requires consecutive waits without changed output", () => {
+  assert.equal(repeatedWaitDetector.run(toolSequence("wait", [{}, {}])).findings.length, 0);
+  const warning = repeatedWaitDetector.run(toolSequence("wait", [{}, {}, {}]));
+  assert.equal(warning.findings[0]!.severity, "warning");
+  assert.equal(warning.findings[0]!.confidence, "high");
+  assert.equal(repeatedWaitDetector.run(toolSequence("wait", [{}, {}, {}, {}, {}])).findings[0]!.severity, "critical");
+  assert.equal(repeatedWaitDetector.run(toolSequence("wait", [{ output: "one" }, { output: "two" }, { output: "three" }])).findings.length, 0);
+  assert.equal(repeatedWaitDetector.run(toolSequence("wait", [{}, { name: "exec" }, {}])).findings.length, 0);
+  const missing = repeatedWaitDetector.run(toolSequence("wait", [{ output: null }, { output: null }, { output: null }]));
+  assert.equal(missing.coverage.status, "limited");
+  assert.equal(missing.findings[0]!.confidence, "low");
+});
+
+test("unchanged read detector groups only identical targets and outputs within a turn", () => {
+  assert.equal(unchangedReadDetector.run(toolSequence("read", [{}, {}])).findings.length, 0);
+  const warning = unchangedReadDetector.run(toolSequence("read", [{}, {}, {}]));
+  assert.equal(warning.findings[0]!.severity, "warning");
+  assert.deepEqual(warning.findings[0]!.evidence.map((item) => item.source.startRow), [1, 2, 3]);
+  assert.equal(unchangedReadDetector.run(toolSequence("read", [{}, {}, {}, {}, {}])).findings[0]!.severity, "critical");
+  assert.equal(unchangedReadDetector.run(toolSequence("read", [{ output: "one" }, { output: "two" }, { output: "three" }])).findings.length, 0);
+  assert.equal(unchangedReadDetector.run(toolSequence("read", [{ input: "a" }, { input: "b" }, { input: "a" }])).findings.length, 0);
+  assert.equal(unchangedReadDetector.run(toolSequence("read", [{}, { name: "exec" }, {}, {}])).findings.length, 0);
+  assert.equal(unchangedReadDetector.run(toolSequence("read", [{ output: null }, { output: null }, { output: null }])).findings.length, 0);
 });
