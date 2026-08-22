@@ -1,11 +1,12 @@
 import { resolve } from "node:path";
 
-import type { AttentionSummary } from "../shared/diagnostics.js";
+import type { AttentionSummary, DiagnosticReport } from "../shared/diagnostics.js";
 import type { CodexSessionFile, ReadResult, SessionMetrics, SessionSummary, SessionsResponse, TokenUsage, TraceSession, TranscriptPageResponse, TranscriptQuery } from "../shared/trace.js";
 import { discoverSessions, resolveSessionsRoot } from "./codex/discover.js";
 import { normalizeSession, toSessionSummary } from "./codex/normalize.js";
 import { readSessionFile } from "./codex/reader.js";
 import { queryTranscript } from "./transcript-query.js";
+import { detectorManifest, runDiagnostics } from "./diagnostics/registry.js";
 
 interface CacheEntry {
   fingerprint: string;
@@ -19,6 +20,11 @@ interface UnavailableEntry {
 interface ConversationCacheEntry {
   version: string;
   session: TraceSession;
+}
+
+interface DiagnosticCacheEntry {
+  key: string;
+  report: DiagnosticReport;
 }
 
 type Discover = (root: string, limit?: number) => Promise<CodexSessionFile[]>;
@@ -40,6 +46,7 @@ export class SessionStore {
   private readonly normalize: Normalize;
   private readonly cache = new Map<string, CacheEntry>();
   private conversationCache = new Map<string, ConversationCacheEntry>();
+  private diagnosticCache = new Map<string, DiagnosticCacheEntry>();
   private conversations = new Map<string, TraceSession>();
   private unavailable = new Map<string, UnavailableEntry>();
 
@@ -113,10 +120,14 @@ export class SessionStore {
     }
     this.conversationCache = nextConversationCache;
     this.conversations = new Map([...nextConversationCache.entries()].map(([sessionId, entry]) => [sessionId, entry.session]));
+    const presentConversationIds = new Set(nextConversationCache.keys());
+    for (const sessionId of this.diagnosticCache.keys()) {
+      if (!presentConversationIds.has(sessionId)) this.diagnosticCache.delete(sessionId);
+    }
     const summaries = [...nextConversationCache.entries()].map(([sessionId, entry]) => ({
       ...toSessionSummary(entry.session, Math.max(...grouped.get(sessionId)!.map(({ file }) => file.mtimeMs))),
       sessionVersion: entry.version,
-      attention: NO_ATTENTION,
+      attention: this.diagnostics(sessionId)?.attention ?? NO_ATTENTION,
     }));
 
     const maxMtime = files.reduce((maximum, file) => Math.max(maximum, file.mtimeMs), 0);
@@ -124,7 +135,13 @@ export class SessionStore {
     return {
       version: `${files.length}:${maxMtime}:${totalSize}`,
       sessions: summaries.sort((left, right) => right.mtimeMs - left.mtimeMs || left.id.localeCompare(right.id)),
-      attentionSessionIds: [],
+      attentionSessionIds: summaries
+        .filter((summary) => summary.attention.score > 0)
+        .sort((left, right) => right.attention.score - left.attention.score
+          || severityRank(right.attention.highestSeverity) - severityRank(left.attention.highestSeverity)
+          || right.mtimeMs - left.mtimeMs
+          || left.id.localeCompare(right.id))
+        .map((summary) => summary.id),
     };
   }
 
@@ -134,6 +151,18 @@ export class SessionStore {
 
   getVersion(sessionId: string): string | undefined {
     return this.conversationCache.get(sessionId)?.version;
+  }
+
+  diagnostics(sessionId: string): DiagnosticReport | undefined {
+    const session = this.conversations.get(sessionId);
+    const version = this.getVersion(sessionId);
+    if (!session || !version) return undefined;
+    const key = `${version}:${detectorManifest()}`;
+    const cached = this.diagnosticCache.get(sessionId);
+    if (cached?.key === key) return cached.report;
+    const report = runDiagnostics(session);
+    this.diagnosticCache.set(sessionId, { key, report });
+    return report;
   }
 
   transcript(sessionId: string, query: TranscriptQuery): TranscriptPageResponse | undefined {
@@ -150,6 +179,10 @@ export class SessionStore {
       warnings: session.warnings.filter((warning) => warning.row >= startRow && warning.row <= endRow),
     };
   }
+}
+
+function severityRank(severity: AttentionSummary["highestSeverity"]): number {
+  return severity === "critical" ? 3 : severity === "warning" ? 2 : severity === "information" ? 1 : 0;
 }
 
 const EMPTY_TOKENS: TokenUsage = { input: 0, cachedInput: 0, output: 0 };

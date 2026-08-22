@@ -140,3 +140,17 @@ test("summary payloads contain no transcript or raw records", async () => {
   assert.equal("rawRecords" in summary, false);
   assert.deepEqual(response.attentionSessionIds, []);
 });
+
+test("caches a report until the logical session version changes", async () => {
+  const reads: string[] = [];
+  let files = [file("first", 10)];
+  const store = storeFor(() => files, reads);
+
+  await store.refresh();
+  const firstReport = store.diagnostics("first");
+  assert.strictEqual(store.diagnostics("first"), firstReport);
+
+  files = [file("first", 11)];
+  await store.refresh();
+  assert.notStrictEqual(store.diagnostics("first"), firstReport);
+});

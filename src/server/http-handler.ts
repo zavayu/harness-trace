@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, relative, resolve, sep } from "node:path";
 
 import { emptyDiagnosticReport } from "../shared/diagnostics.js";
+import type { DiagnosticReport } from "../shared/diagnostics.js";
 import type { SessionDetail, TranscriptEntryKind, TranscriptQuery, TraceSession } from "../shared/trace.js";
 import type { SessionStore } from "./session-store.js";
 
@@ -22,7 +23,7 @@ function json(response: ServerResponse, status: number, payload: unknown): void 
 const TRANSCRIPT_KINDS: TranscriptEntryKind[] = ["operator", "model", "thinking", "tool", "final"];
 const TRANSCRIPT_PAGE_SIZES = [10, 25, 50, 100] as const;
 
-export function toSessionDetail(session: TraceSession, sessionVersion: string): SessionDetail {
+export function toSessionDetail(session: TraceSession, sessionVersion: string, diagnostics: DiagnosticReport = emptyDiagnosticReport(session.id)): SessionDetail {
   const toolCounts = new Map<string, number>();
   for (const entry of session.transcript) {
     if (entry.tool) toolCounts.set(entry.tool.name, (toolCounts.get(entry.tool.name) ?? 0) + 1);
@@ -49,7 +50,7 @@ export function toSessionDetail(session: TraceSession, sessionVersion: string): 
     toolUsage: [...toolCounts.entries()]
       .map(([name, count]) => ({ name, count }))
       .sort((left, right) => right.count - left.count || left.name.localeCompare(right.name)),
-    diagnostics: emptyDiagnosticReport(session.id),
+    diagnostics,
   };
 }
 
@@ -130,7 +131,7 @@ export function createRequestHandler(store: SessionStore, staticRoot?: string) {
       if (!session || !version) {
         json(response, 404, { error: "Session not found" });
       } else {
-        json(response, 200, { session: toSessionDetail(session, version) });
+        json(response, 200, { session: toSessionDetail(session, version, store.diagnostics(session.id)) });
       }
       return;
     }
