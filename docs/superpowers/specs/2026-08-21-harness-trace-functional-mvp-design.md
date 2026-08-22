@@ -176,7 +176,7 @@ The attention score prioritizes investigation; it is not a health score.
 - Each detector contributes at most once using its highest-severity finding.
 - Base weights are 1 for information, 4 for warning, and 9 for critical.
 - Confidence multipliers are 0.4 for low, 0.75 for medium, and 1.0 for high.
-- Contributions are summed and capped at 20.
+- Contributions are summed, capped at 20, and rounded upward to the nearest integer so any finding contributes at least one point.
 - User-facing levels are `watch` for scores 1–4, `elevated` for 5–9, `high` for 10–14, and `urgent` for 15–20.
 - A score of zero means only that no enabled detector contributed a finding; the UI displays **No diagnostic findings** instead of an attention level.
 - Ranking is deterministic. Ties are resolved by highest finding severity, most recent activity, then stable session identifier.
