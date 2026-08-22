@@ -7,6 +7,7 @@ import type { Detector } from "./contracts.js";
 import { canonicalizeToolInput, fingerprint } from "./helpers.js";
 import { runDiagnostics } from "./registry.js";
 import { scoreFindings, sortFindings } from "./score.js";
+import { repeatedFailureDetector } from "./detectors/repeated-failure.js";
 
 const source = { sourcePath: "/trace/session.jsonl", startRow: 1, endRow: 1 };
 
@@ -23,6 +24,22 @@ function finding(id: string, detectorId: string, severity: DiagnosticFinding["se
     id, detectorId, detectorVersion: 1, severity, confidence, title: id, explanation: "Test finding.",
     observed: { value: observed, unit: "calls" }, threshold: { operator: ">=", value: threshold, unit: "calls" }, remediation: "Inspect the trace.", evidence: [],
   };
+}
+
+function failureSession(tools: Array<{ input?: string; output?: string | null; status?: "ok" | "error" | "missing"; name?: string }>): TraceSession {
+  const trace = session();
+  trace.turns = [{
+    id: "turn-1", codexTurnId: "turn-1", prompt: "Run commands", state: "complete", startMs: 0, endMs: tools.length, durationMs: tools.length,
+    tokens: { input: 0, cachedInput: 0, output: 0 }, source,
+    inferences: [{
+      id: "inference-1", ordinal: 1, model: "gpt-5", kind: "tool-use", summary: "", tokens: { input: 0, cachedInput: 0, output: 0 }, startMs: 0, endMs: tools.length, durationMs: tools.length, source,
+      tools: tools.map((item, index) => ({
+        id: `tool-${index + 1}`, name: item.name ?? "exec", callId: null, input: item.input ?? "command", inputSummary: "command", output: item.output === undefined ? "error" : item.output,
+        outputSummary: "error", outputBytes: null, startMs: index, endMs: index + 1, durationMs: 1, status: item.status ?? "error", source: { ...source, startRow: index + 1, endRow: index + 1 },
+      })),
+    }],
+  }];
+  return trace;
 }
 
 test("fingerprints are stable and JSON inputs use canonical key order", () => {
@@ -64,4 +81,27 @@ test("an individual detector failure is isolated as unavailable coverage", () =>
     { detectorId: "broken", detectorVersion: 1, status: "unavailable", explanation: "broken detector stack detail" },
     { detectorId: "healthy", detectorVersion: 1, status: "supported", explanation: null },
   ]);
+});
+
+test("repeated failure detector ignores two calls, warns at three, and escalates at five", () => {
+  assert.equal(repeatedFailureDetector.run(failureSession([{}, {}])).findings.length, 0);
+  const warning = repeatedFailureDetector.run(failureSession([{}, {}, {}])).findings[0]!;
+  assert.equal(warning.severity, "warning");
+  assert.equal(warning.confidence, "high");
+  assert.equal(warning.title, "Repeated identical tool call");
+  assert.equal(warning.evidence.length, 3);
+  assert.deepEqual(warning.evidence.map((item) => item.id), ["repeated-tool-failure:tool-1", "repeated-tool-failure:tool-2", "repeated-tool-failure:tool-3"]);
+  assert.equal(repeatedFailureDetector.run(failureSession([{}, {}, {}, {}, {}])).findings[0]!.severity, "critical");
+});
+
+test("repeated failure detector labels changed inputs without calling them identical and breaks on success", () => {
+  const changed = repeatedFailureDetector.run(failureSession([{ input: "one" }, { input: "two" }, { input: "three" }])).findings[0]!;
+  assert.equal(changed.title, "Repeated tool failure");
+  assert.equal(changed.confidence, "medium");
+  assert.equal(repeatedFailureDetector.run(failureSession([{},{ status: "ok" }, {}, {}])).findings.length, 0);
+});
+
+test("repeated failure detector uses low confidence only when an error result is absent", () => {
+  const missingResult = repeatedFailureDetector.run(failureSession([{ output: null }, { output: null }, { output: null }])).findings[0]!;
+  assert.equal(missingResult.confidence, "low");
 });

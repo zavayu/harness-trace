@@ -2,9 +2,10 @@ import { emptyDiagnosticReport } from "../../shared/diagnostics.js";
 import type { DetectorCoverage, DiagnosticFinding, DiagnosticReport } from "../../shared/diagnostics.js";
 import type { TraceSession } from "../../shared/trace.js";
 import type { Detector } from "./contracts.js";
+import { repeatedFailureDetector } from "./detectors/repeated-failure.js";
 import { scoreFindings, sortFindings } from "./score.js";
 
-export const INITIAL_DETECTORS: readonly Detector[] = [];
+export const INITIAL_DETECTORS: readonly Detector[] = [repeatedFailureDetector];
 
 export function detectorManifest(detectors: readonly Detector[] = INITIAL_DETECTORS): string {
   return detectors.map(({ id, version }) => `${id}@${version}`).join(",");
