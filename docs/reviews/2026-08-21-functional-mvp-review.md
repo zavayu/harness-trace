@@ -18,7 +18,10 @@ This record contains measurements and decisions only. Do not add prompts, model 
 
 ## Gate C — Initial Detector Set
 
-- Status: Pending human review
+- Status: Accepted
+- Sessions reviewed: Human review of Slice C detector calibration
+- Measurements: Initial detector coverage and threshold behavior reviewed in the local application.
+- Required revisions: None
 
 ## Gate D — Investigation Interface
 
