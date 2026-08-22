@@ -10,6 +10,7 @@ interface TranscriptProps {
   sessionId: string;
   sessionVersion: string;
   onInspect: (selection: SourceSelection) => void;
+  onFocusConsumed: () => void;
   focus: EvidenceFocus | null;
 }
 
@@ -112,7 +113,7 @@ function TurnGroupRow({ group, onInspect }: { group: TranscriptTurn; onInspect: 
   </section>;
 }
 
-export function Transcript({ sessionId, sessionVersion, onInspect, focus }: TranscriptProps) {
+export function Transcript({ sessionId, sessionVersion, onInspect, onFocusConsumed, focus }: TranscriptProps) {
   const transcript = useTranscript(sessionId, sessionVersion);
   const transcriptRef = useRef<HTMLDivElement>(null);
   const [pageInput, setPageInput] = useState("1");
@@ -133,15 +134,21 @@ export function Transcript({ sessionId, sessionVersion, onInspect, focus }: Tran
     const root = transcriptRef.current;
     if (!root) return;
     const target = root.querySelector<HTMLElement>(`[data-entity-id="${focus.entityId}"]`) ?? root.querySelector<HTMLElement>(`[data-turn-id="${focus.turnId ?? ""}"]`);
-    if (!target) return;
+    if (!target) {
+      onFocusConsumed();
+      return;
+    }
     const work = target.closest<HTMLElement>(".turn-work");
     if (work instanceof HTMLDetailsElement) work.open = true;
     if (target instanceof HTMLDetailsElement) target.open = true;
     target.classList.add("is-evidence-focus");
     target.scrollIntoView({ block: "center", behavior: "smooth" });
-    const timer = window.setTimeout(() => target.classList.remove("is-evidence-focus"), 1_800);
+    const timer = window.setTimeout(() => {
+      target.classList.remove("is-evidence-focus");
+      onFocusConsumed();
+    }, 1_800);
     return () => window.clearTimeout(timer);
-  }, [focus, transcript.data]);
+  }, [focus, onFocusConsumed, transcript.data]);
 
   const goToPage = () => {
     const requested = Number.parseInt(pageInput, 10);
