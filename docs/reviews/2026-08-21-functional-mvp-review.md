@@ -25,7 +25,10 @@ This record contains measurements and decisions only. Do not add prompts, model 
 
 ## Gate D — Investigation Interface
 
-- Status: Pending human review
+- Status: Accepted
+- Sessions reviewed: Human review of the Slice D investigation workflow and subsequent navigation refinements.
+- Measurements: Needs Attention ranking, compact session diagnostics, paged Diagnostics results, evidence-to-transcript navigation, raw source inspection, and context-chart inference navigation were reviewed in the local application.
+- Required revisions: Implemented compact diagnostics summary, paged diagnostics browser, full-history context bins, numbered findings, and one-shot evidence focus.
 
 ## Gate E — MVP Acceptance
 
@@ -35,3 +38,10 @@ This record contains measurements and decisions only. Do not add prompts, model 
 
 | Detector | Version | False positives | Missed patterns | Decision |
 |---|---:|---:|---:|---|
+| All initial detectors | Current | Pending manual calibration | Pending manual calibration | Automated inventory prepared: 10 varied sessions selected; no active session was available in this local history. |
+
+## Slice E Preparation
+
+- Automated inventory: 44 locally discovered sessions (43 complete, 1 aborted); 10 sessions currently have no diagnostic findings.
+- Calibration sample: 10 varied sessions selected across small and large histories, no-finding sessions, sessions with warnings/critical findings, and the aborted session. All six detectors report supported coverage in the sampled diagnostic responses.
+- Remaining human review: Confirm representative findings against raw provenance, review a newly active session when available, and time three end-to-end investigations from Needs Attention to evidence-backed explanation.
