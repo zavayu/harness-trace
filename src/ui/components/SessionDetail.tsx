@@ -27,23 +27,42 @@ function Metric({ label, value, note }: { label: string; value: string; note?: s
 
 function ContextChart({ session, focusInferenceId }: { session: SessionDetailData; focusInferenceId: string | null }) {
   const [mode, setMode] = useState<"tokens" | "percent">("tokens");
-  const [activeBar, setActiveBar] = useState<{ index: number; value: number; percent: number; x: number } | null>(null);
+  const [activeBar, setActiveBar] = useState<{ start: number; end: number; peak: number; ending: number; percent: number; x: number } | null>(null);
+  const [plotWidth, setPlotWidth] = useState(0);
   const plotRef = useRef<HTMLDivElement>(null);
   const values = session.contextSeries;
   const maximum = Math.max(...values.map((point) => point.tokens), 1);
   const scale = session.metrics.contextWindowTokens ?? maximum;
   const peak = session.metrics.peakContextTokens ?? 0;
+  const binCount = Math.min(values.length, Math.max(1, Math.floor(Math.max(plotWidth - 52, 1) / 5)));
+  const bins = useMemo(() => {
+    if (values.length === 0) return [];
+    return Array.from({ length: binCount }, (_, index) => {
+      const start = Math.floor(index * values.length / binCount);
+      const end = Math.floor((index + 1) * values.length / binCount);
+      const points = values.slice(start, Math.max(start + 1, end));
+      const peakPoint = points.reduce((current, point) => point.tokens > current.tokens ? point : current);
+      return { start, end: Math.max(start, end - 1), points, peakPoint, endingPoint: points.at(-1)! };
+    });
+  }, [binCount, values]);
   useEffect(() => {
-    if (!focusInferenceId) return;
-    const target = plotRef.current?.querySelector<HTMLElement>(`[data-entity-id="${focusInferenceId}"]`);
+    const targetBin = focusInferenceId ? bins.find((bin) => bin.points.some((point) => point.inferenceId === focusInferenceId)) : null;
+    const target = targetBin ? plotRef.current?.querySelector<HTMLElement>(`[data-bin-start="${targetBin.start}"]`) : null;
     target?.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [focusInferenceId]);
+  }, [bins, focusInferenceId]);
+  useEffect(() => {
+    const plot = plotRef.current;
+    if (!plot) return;
+    const observer = new ResizeObserver(([entry]) => setPlotWidth(entry?.contentRect.width ?? 0));
+    observer.observe(plot);
+    return () => observer.disconnect();
+  }, []);
   return <section className="chart-card context-chart">
     <header><span>CONTEXT WINDOW OVER TIME</span><div className="chart-actions"><small>{session.metrics.inferenceCount} inferences</small><button className="chart-toggle" onClick={() => setMode((current) => current === "tokens" ? "percent" : "tokens")}>{mode === "tokens" ? "Show %" : "Show tokens"}</button></div></header>
     <div className="context-plot" ref={plotRef}>
       <div className="context-axis"><span>{mode === "tokens" ? compact(scale) : "100%"}</span><span>{mode === "tokens" ? compact(Math.round(scale / 2)) : "50%"}</span><span>0</span></div>
-      <div className="bar-chart" onMouseLeave={() => setActiveBar(null)}>{values.length === 0 ? <div className="chart-empty">No completed inference windows.</div> : values.map((point, index) => {
-        const value = point.tokens;
+      <div className="bar-chart" onMouseLeave={() => setActiveBar(null)}>{values.length === 0 ? <div className="chart-empty">No completed inference windows.</div> : bins.map((bin) => {
+        const value = bin.peakPoint.tokens;
         const percent = value / scale * 100;
         const height = Math.max(5, Math.min(percent, 100));
         const exact = mode === "tokens" ? `${compact(value)} tokens` : `${percent.toFixed(1)}% of ${compact(scale)} token window`;
@@ -51,14 +70,15 @@ function ContextChart({ session, focusInferenceId }: { session: SessionDetailDat
           const plot = plotRef.current?.getBoundingClientRect();
           const bar = target.getBoundingClientRect();
           const center = plot ? bar.left - plot.left + bar.width / 2 : 0;
-          // The tooltip is centered on the bar unless that would put it outside the chart.
           const x = plot ? Math.min(Math.max(center, 88), plot.width - 88) : center;
-          setActiveBar({ index, value, percent, x });
+          setActiveBar({ start: bin.start, end: bin.end, peak: value, ending: bin.endingPoint.tokens, percent, x });
         };
-        return <button data-entity-id={point.inferenceId} className={`context-bar ${value > scale ? "is-over-window" : ""} ${focusInferenceId === point.inferenceId ? "is-evidence-focus" : ""}`} key={point.inferenceId} aria-label={`Inference ${index + 1}: ${exact}`} onMouseEnter={(event) => activate(event.currentTarget)} onFocus={(event) => activate(event.currentTarget)} onBlur={() => setActiveBar(null)} style={{ height: `${height}%` }} />;
-      })}</div>{activeBar && <div className="context-tooltip" role="status" style={{ left: `${activeBar.x}px` }}><strong>Inference {activeBar.index + 1}</strong><span>{compact(activeBar.value)} tokens</span><small>{activeBar.percent.toFixed(1)}% of window</small></div>}
+        const focused = focusInferenceId !== null && bin.points.some((point) => point.inferenceId === focusInferenceId);
+        const label = bin.start === bin.end ? `Inference ${bin.start + 1}` : `Inferences ${bin.start + 1}–${bin.end + 1}`;
+        return <button data-bin-start={bin.start} className={`context-bar ${value > scale ? "is-over-window" : ""} ${focused ? "is-evidence-focus" : ""}`} key={bin.start} aria-label={`${label}: ${exact}`} onMouseEnter={(event) => activate(event.currentTarget)} onFocus={(event) => activate(event.currentTarget)} onBlur={() => setActiveBar(null)} style={{ height: `${height}%` }} />;
+      })}</div>{activeBar && <div className="context-tooltip" role="status" style={{ left: `${activeBar.x}px` }}><strong>{activeBar.start === activeBar.end ? `Inference ${activeBar.start + 1}` : `Inferences ${activeBar.start + 1}–${activeBar.end + 1}`}</strong><span>Peak {compact(activeBar.peak)} tokens</span><small>Ends at {compact(activeBar.ending)} · {activeBar.percent.toFixed(1)}% of window</small></div>}
     </div>
-    <footer className="chart-footnote"><span>Peak {compact(peak)} / {compact(scale)} tokens</span>{peak > scale && <strong>Peak exceeds recorded window</strong>}</footer>
+    <footer className="chart-footnote"><span>Peak {compact(peak)} / {compact(scale)} tokens</span><span className="context-x-axis"><b>Inference 1</b><b>Inference {values.length.toLocaleString()}</b></span>{binCount < values.length && <span>{Math.ceil(values.length / binCount)} inferences per bar</span>}{peak > scale && <strong>Peak exceeds recorded window</strong>}</footer>
   </section>;
 }
 
