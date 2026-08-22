@@ -4,8 +4,8 @@ This record contains measurements and decisions only. Do not add prompts, model 
 
 ## Gate A — Performance
 
-- Status: Pending human review
-- Sessions reviewed: None
+- Status: Accepted
+- Sessions reviewed: Human review of the Slice A local application
 - Measurements: Automated local API check on 2026-08-22 returned a 357,205-byte session-detail response with no transcript field; the corresponding transcript request returned 10 of 240 turns on page 1.
 - Required revisions: None
 
