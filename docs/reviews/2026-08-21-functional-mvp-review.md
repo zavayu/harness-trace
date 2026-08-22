@@ -11,7 +11,10 @@ This record contains measurements and decisions only. Do not add prompts, model 
 
 ## Gate B — Diagnostic Foundation
 
-- Status: Pending human review
+- Status: Accepted
+- Sessions reviewed: Human review of the Slice B local diagnostic results
+- Measurements: Automated local API check on 2026-08-22 returned supported coverage for both initial detectors and three warning/high-confidence slow-operation findings in one real session.
+- Required revisions: None
 
 ## Gate C — Initial Detector Set
 
