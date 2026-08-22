@@ -3,6 +3,7 @@ import { useMemo, useRef, useState } from "react";
 import type { SessionDetail as SessionDetailData } from "../../shared/trace";
 
 import { RawInspector } from "./RawInspector";
+import { FindingsPanel } from "./FindingsPanel";
 import { Transcript } from "./Transcript";
 import type { SourceSelection } from "./TraceTree";
 
@@ -78,6 +79,7 @@ export function SessionDetail({ session, refreshing = false }: { session: Sessio
       <Metric label="TOOL CALLS" value={String(session.metrics.toolCount)} note={`${session.warnings.length} parse warnings`} />
       <Metric label="DURATION" value={duration(session.metrics.durationMs)} note={session.state} />
     </section>
+    <FindingsPanel report={session.diagnostics} onFocusEvidence={(evidence) => setSelection({ entityId: evidence.id, source: evidence.source })} />
     <section className="chart-grid"><ContextChart session={session} /><ToolChart session={session} /></section>
     <section className="transcript-panel"><header className="transcript-heading"><div><span className="eyebrow">SESSION TRANSCRIPT</span><h2>What happened</h2></div><p>Search, filter, and page through the session. Expand any row for complete recorded content.</p></header><Transcript sessionId={session.id} sessionVersion={session.sessionVersion} onInspect={setSelection} /></section>
     <RawInspector sessionId={session.id} selection={selection} onClose={() => setSelection(null)} />
