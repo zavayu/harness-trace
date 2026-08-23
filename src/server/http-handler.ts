@@ -141,12 +141,11 @@ export function createRequestHandler(store: SessionStore, staticRoot?: string) {
     if (url.pathname === "/api/session") {
       await store.refresh();
       const id = url.searchParams.get("id");
-      const session = id ? store.get(id) : undefined;
-      const version = id ? store.getVersion(id) : undefined;
-      if (!session || !version) {
+      const session = id ? await store.detail(id) : undefined;
+      if (!session) {
         json(response, 404, { error: "Session not found" });
       } else {
-        json(response, 200, { session: toSessionDetail(session, version, store.diagnostics(session.id)) });
+        json(response, 200, { session });
       }
       return;
     }
@@ -162,7 +161,7 @@ export function createRequestHandler(store: SessionStore, staticRoot?: string) {
         json(response, 400, query);
         return;
       }
-      const transcript = store.transcript(id, query);
+      const transcript = await store.transcript(id, query);
       if (!transcript) {
         json(response, 404, { error: "Session not found" });
       } else {
@@ -182,7 +181,7 @@ export function createRequestHandler(store: SessionStore, staticRoot?: string) {
         json(response, 400, query);
         return;
       }
-      const diagnostics = store.diagnosticPage(id, query);
+      const diagnostics = await store.diagnosticPage(id, query);
       if (!diagnostics) json(response, 404, { error: "Session not found" });
       else json(response, 200, diagnostics);
       return;
@@ -197,7 +196,7 @@ export function createRequestHandler(store: SessionStore, staticRoot?: string) {
         json(response, 400, { error: "Valid evidence parameters are required." });
         return;
       }
-      const evidence = store.evidence(id, sourcePath, startRow, endRow);
+      const evidence = await store.evidence(id, sourcePath, startRow, endRow);
       if (!evidence) json(response, 404, { error: "Session not found." });
       else json(response, 200, evidence);
       return;

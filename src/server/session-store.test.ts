@@ -77,7 +77,7 @@ test("removes a session that leaves the discovered slice", async () => {
   files = [];
   await store.refresh();
 
-  assert.equal(store.get("first"), undefined);
+  assert.equal(await store.detail("first"), undefined);
 });
 
 test("merges rollout files that share a Codex session ID", async () => {
@@ -96,22 +96,21 @@ test("merges rollout files that share a Codex session ID", async () => {
   assert.equal(result.sessions.length, 1);
   assert.equal(result.sessions[0]!.id, "conversation-1");
   assert.equal(result.sessions[0]!.title, "Plan the viewer.");
-  assert.equal(store.get("conversation-1")?.transcript.length, 2);
+  assert.equal((await store.detail("conversation-1"))?.title, "Plan the viewer.");
 });
 
-test("keeps an unchanged logical session version and merged object", async () => {
+test("keeps an unchanged logical session version without rereading the compact index", async () => {
   const reads: string[] = [];
   const target = file("first", 10);
   const store = storeFor(() => [target], reads);
 
   const firstResponse = await store.refresh();
-  const firstSession = store.get("first");
   const firstVersion = store.getVersion("first");
   const secondResponse = await store.refresh();
 
-  assert.strictEqual(store.get("first"), firstSession);
   assert.equal(store.getVersion("first"), firstVersion);
   assert.equal(secondResponse.sessions[0]!.sessionVersion, firstResponse.sessions[0]!.sessionVersion);
+  assert.deepEqual(reads, ["first"]);
 });
 
 test("changes only the changed logical session version", async () => {
@@ -141,16 +140,35 @@ test("summary payloads contain no transcript or raw records", async () => {
   assert.deepEqual(response.attentionSessionIds, []);
 });
 
-test("caches a report until the logical session version changes", async () => {
+test("reuses a full report while resident and reparses after a changed logical version", async () => {
   const reads: string[] = [];
   let files = [file("first", 10)];
   const store = storeFor(() => files, reads);
 
   await store.refresh();
-  const firstReport = store.diagnostics("first");
-  assert.strictEqual(store.diagnostics("first"), firstReport);
+  await store.detail("first");
+  await store.detail("first");
+  assert.deepEqual(reads, ["first", "first"]);
 
   files = [file("first", 11)];
   await store.refresh();
-  assert.notStrictEqual(store.diagnostics("first"), firstReport);
+  await store.detail("first");
+  assert.deepEqual(reads, ["first", "first", "first", "first"]);
+});
+
+test("retains only three full logical sessions in least-recently-used order", async () => {
+  const reads: string[] = [];
+  const store = storeFor(() => [file("a", 1), file("b", 1), file("c", 1), file("d", 1)], reads);
+
+  await store.refresh();
+  await store.detail("a");
+  await store.detail("b");
+  await store.detail("c");
+  await store.detail("a");
+  await store.detail("d");
+  const readsBeforeB = reads.filter((id) => id === "b").length;
+  await store.detail("b");
+
+  assert.equal(reads.filter((id) => id === "b").length, readsBeforeB + 1);
+  assert.equal(reads.filter((id) => id === "a").length, 2);
 });
