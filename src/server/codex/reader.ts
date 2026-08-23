@@ -12,16 +12,21 @@ function warning(row: number, code: ParseWarning["code"], message: string): Pars
   return { row, code, message };
 }
 
-export async function readSessionFile(file: CodexSessionFile): Promise<ReadResult> {
-  const content = await readFile(file.path, "utf8");
-  const endsWithNewline = content.endsWith("\n");
-  const ignoredTrailingFragment = !endsWithNewline && content.length > 0;
-  const completeContent = endsWithNewline ? content : content.slice(0, content.lastIndexOf("\n") + 1);
-  const lines = completeContent === "" ? [] : completeContent.split("\n").slice(0, -1);
+function completeLines(content: string): string[] {
+  const completeContent = content.endsWith("\n") ? content : content.slice(0, content.lastIndexOf("\n") + 1);
+  return completeContent === "" ? [] : completeContent.split("\n").slice(0, -1);
+}
+
+function parseCompleteLines(
+  file: CodexSessionFile,
+  lines: string[],
+  includeRow: (row: number) => boolean,
+): Pick<ReadResult, "records" | "warnings"> {
   const records: RawRecord[] = [];
   const warnings: ParseWarning[] = [];
 
   lines.forEach((line, row) => {
+    if (!includeRow(row)) return;
     let value: unknown;
     try {
       value = JSON.parse(line);
@@ -49,5 +54,20 @@ export async function readSessionFile(file: CodexSessionFile): Promise<ReadResul
     });
   });
 
-  return { records, warnings, ignoredTrailingFragment };
+  return { records, warnings };
+}
+
+export async function readSessionFile(file: CodexSessionFile): Promise<ReadResult> {
+  const content = await readFile(file.path, "utf8");
+  const ignoredTrailingFragment = !content.endsWith("\n") && content.length > 0;
+  return { ...parseCompleteLines(file, completeLines(content), () => true), ignoredTrailingFragment };
+}
+
+export async function readSessionEvidence(
+  file: CodexSessionFile,
+  startRow: number,
+  endRow: number,
+): Promise<Pick<ReadResult, "records" | "warnings">> {
+  const content = await readFile(file.path, "utf8");
+  return parseCompleteLines(file, completeLines(content), (row) => row >= startRow && row <= endRow);
 }
