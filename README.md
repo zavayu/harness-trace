@@ -24,14 +24,21 @@ Harness Trace resolves the Codex sessions directory in this order:
 
 It reads only `rollout-*.jsonl` files and never writes to the source directory. Set `HARNESS_TRACE_SESSIONS_DIR` to point at a separate directory when testing empty or fixture history.
 
-## What the pre-MVP includes
+## Current capabilities
 
 - Codex-only local session discovery
 - Tolerant JSONL parsing, including malformed-row warnings and incomplete live writes
 - Deterministic turn, inference, and call-ID-based tool reconstruction
 - Searchable recent-session list with five-second polling
 - Hierarchical session inspection and raw source-row evidence
+- Deterministic diagnostics with paged findings and trace-backed evidence navigation
+- Session attention ranking and full-history context visualization
+- Bounded in-memory trace retention
+
+## Memory behavior
+
+Harness Trace retains compact indexes for discovered sessions and at most three full traces in memory. Opening an older session can briefly reparse its local JSONL source; it never changes the trace, detector rules, or recorded findings.
 
 ## Not included yet
 
-Diagnostics, suspicious-session ranking, recommendations, repository analytics, graphical timelines, persistence, desktop packaging, non-Codex sources, authentication, and telemetry are intentionally out of scope for the pre-MVP.
+Recommendations, repository analytics, persistence, desktop packaging, non-Codex sources, authentication, and telemetry are intentionally deferred.

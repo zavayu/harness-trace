@@ -45,3 +45,11 @@ This record contains measurements and decisions only. Do not add prompts, model 
 - Automated inventory: 44 locally discovered sessions (43 complete, 1 aborted); 10 sessions currently have no diagnostic findings.
 - Calibration sample: 10 varied sessions selected across small and large histories, no-finding sessions, sessions with warnings/critical findings, and the aborted session. All six detectors report supported coverage in the sampled diagnostic responses.
 - Remaining human review: Confirm representative findings against raw provenance, review a newly active session when available, and time three end-to-end investigations from Needs Attention to evidence-backed explanation.
+
+## Slice E — Memory calibration
+
+- Corpus: 44 logical sessions from 164 discovered rollout files; no trace content recorded here.
+- Fresh production server after compact indexing: 654,249,984-byte working set and 682,868,736-byte private memory.
+- After opening four session-detail views, then transcript and diagnostics for one selected session: 1,358,303,232-byte working set and 1,404,145,664-byte private memory.
+- Route checks: all four detail requests returned 200; transcript paging returned 286 turns for the selected session; diagnostics paging returned 151 findings. No content was copied into this review record.
+- Remaining human review: Confirm cache-miss responsiveness, raw evidence parity, and acceptable memory tradeoff in the local UI.

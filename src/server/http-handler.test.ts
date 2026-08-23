@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { TraceSession } from "../shared/trace.js";
 import { emptyDiagnosticReport } from "../shared/diagnostics.js";
-import { parseDiagnosticQuery, parseTranscriptQuery, toSessionDetail } from "./http-handler.js";
+import { createRequestHandler, parseDiagnosticQuery, parseTranscriptQuery, toSessionDetail } from "./http-handler.js";
+import type { SessionStore } from "./session-store.js";
 
 function session(): TraceSession {
   return {
@@ -83,4 +86,27 @@ test("transcript parser accepts a focused query", () => {
   const result = parseTranscriptQuery(new URL("http://local/api/transcript?query=tool&kinds=tool,model&failedToolsOnly=true&page=2&pageSize=50&focusTurnId=turn-9"));
 
   assert.deepEqual(result, { query: "tool", kinds: ["tool", "model"], failedToolsOnly: true, page: 2, pageSize: 50, focusTurnId: "turn-9" });
+});
+
+test("session route awaits an asynchronous cache-miss detail load", async (t) => {
+  const detail = toSessionDetail(session(), "version-1");
+  let detailCalls = 0;
+  const store = {
+    refresh: async () => ({ version: "1", sessions: [], attentionSessionIds: [] }),
+    detail: async (id: string) => {
+      detailCalls += 1;
+      await Promise.resolve();
+      return id === "session-1" ? detail : undefined;
+    },
+  } as unknown as SessionStore;
+  const server = createServer(createRequestHandler(store));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+
+  const address = server.address() as AddressInfo;
+  const response = await fetch(`http://127.0.0.1:${address.port}/api/session?id=session-1`);
+
+  assert.equal(response.status, 200);
+  assert.equal(detailCalls, 1);
+  assert.equal((await response.json() as { session: { id: string } }).session.id, "session-1");
 });
